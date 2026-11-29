@@ -191,10 +191,10 @@ export default function SchoolActivationModal({ isOpen, onClose, onActivated, is
                   }} />
                   <div>
                     <span style={{ fontSize: '13px', fontWeight: 700, color: '#065f46' }}>
-                      {currentLicense?.status === 'licensed' ? 'Enterprise License Active' : 'Active Evaluation License'}
+                      {currentLicense?.status === 'licensed' ? 'Licence active' : 'Active Evaluation License'}
                     </span>
                     <span style={{ display: 'block', fontSize: '11px', color: '#047857' }}>
-                      Institutional database connected and authenticated
+                      School database connected and authenticated
                     </span>
                   </div>
                 </div>
@@ -260,9 +260,9 @@ export default function SchoolActivationModal({ isOpen, onClose, onActivated, is
                   gap: '8px'
                 }}>
                   <div style={{ overflow: 'hidden' }}>
-                    <div style={{ fontSize: '10px', color: '#64748b', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.4px' }}>Workstation Security &amp; Binding</div>
+                    <div style={{ fontSize: '10px', color: '#64748b', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.4px' }}>This computer</div>
                     <div style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px', marginTop: '2px' }}>
-                      <span>🔒 Workstation Authenticated &amp; Bound</span>
+                      <span>🔒 Licence is locked to this computer</span>
                     </div>
                   </div>
                   <span style={{ fontSize: '11px', color: '#059669', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '4px', backgroundColor: '#ecfdf5', padding: '3px 8px', borderRadius: '12px', border: '1px solid #a7f3d0' }}>
@@ -301,7 +301,7 @@ export default function SchoolActivationModal({ isOpen, onClose, onActivated, is
               <div style={{ backgroundColor: 'var(--bg-subtle)', border: '1px solid var(--border-subtle)', borderRadius: '8px', padding: '14px', textAlign: 'left', marginBottom: '20px', fontSize: '12.5px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
                   <span style={{ color: 'var(--text-muted)' }}>Status:</span>
-                  <span style={{ fontWeight: 600, color: 'var(--status-present)' }}>Active Institutional</span>
+                  <span style={{ fontWeight: 600, color: 'var(--status-present)' }}>Active School</span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
                   <span style={{ color: 'var(--text-muted)' }}>Database Instance:</span>

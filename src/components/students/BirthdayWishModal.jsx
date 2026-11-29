@@ -99,7 +99,7 @@ export default function BirthdayWishModal({ isOpen, onClose, student, onSent }) 
       if (botToken && parentChatId) {
         const res = await sendDirectTelegramMessage(botToken, parentChatId, message);
         if (res.ok) {
-          setTelegramStatus({ ok: true, msg: '✓ Birthday wish dispatched directly to Parent via Telegram Bot!' });
+          setTelegramStatus({ ok: true, msg: '✓ Birthday wish sent directly to Parent via Telegram Bot!' });
           if (onSent) onSent('telegram');
         } else {
           setTelegramStatus({ ok: false, msg: `Telegram error: ${res.error || 'Failed to dispatch via Bot'}` });
@@ -112,7 +112,7 @@ export default function BirthdayWishModal({ isOpen, onClose, student, onSent }) 
         if (onSent) onSent('telegram');
       }
     } catch (err) {
-      setTelegramStatus({ ok: false, msg: 'Dispatch failed: ' + (err.message || String(err)) });
+      setTelegramStatus({ ok: false, msg: 'Send failed: ' + (err.message || String(err)) });
     } finally {
       setIsSendingTelegram(false);
     }

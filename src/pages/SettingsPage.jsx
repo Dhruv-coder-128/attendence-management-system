@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Shield,
   Database,
@@ -65,11 +65,84 @@ import {
   getStoredAcademySettings,
 } from '../lib/academySettings';
 import { checkAndDispatchBirthdayWishes } from '../lib/birthdayAutoDispatcher';
+import { getHolidays, setHoliday, formatDay, HOLIDAYS_EVENT } from '../lib/holidays';
+import { hasPermission } from '../lib/authService';
+import { todayLocal } from '../lib/dateUtils';
+import { setLeaveGuard, clearLeaveGuard } from '../lib/leaveGuard';
 
 /**
  * System Settings, Cloud Integration Status & Staff Access Page
  */
+const SETTINGS_TABS = [
+  { id: 'school', label: 'School details' },
+  { id: 'attendance', label: 'Attendance and holidays' },
+  { id: 'messages', label: 'Parent messages' },
+  { id: 'backup', label: 'Backup and updates' },
+  { id: 'team', label: 'Team and access' },
+  { id: 'licence', label: 'Licence' },
+];
+
+/** Holidays of the whole school. Same list as clicking a date in the Monthly Register. */
+function HolidaysCard() {
+  const [list, setList] = useState(getHolidays);
+  const [date, setDate] = useState('');
+  const [name, setName] = useState('');
+  useEffect(() => {
+    const reload = () => setList(getHolidays());
+    window.addEventListener(HOLIDAYS_EVENT, reload);
+    return () => window.removeEventListener(HOLIDAYS_EVENT, reload);
+  }, []);
+  const add = (e) => {
+    e.preventDefault();
+    if (!date) return;
+    setHoliday(date, name);
+    setDate('');
+    setName('');
+  };
+  const today = todayLocal();
+  const upcoming = list.filter((h) => h.date >= today);
+  const past = list.filter((h) => h.date < today).reverse();
+  return (
+    <div className="erp-card" style={{ padding: '20px' }}>
+      <h2 className="settings-card-title">Holidays</h2>
+      <p className="settings-card-help">No attendance can be taken on a holiday, on the PC or on teacher phones. Holidays show as H in the register.</p>
+      <form onSubmit={add} style={{ display: 'flex', gap: '8px', alignItems: 'flex-end', flexWrap: 'wrap', marginBottom: '14px' }}>
+        <div>
+          <label className="form-label">Date</label>
+          <input type="date" className="form-input" value={date} onChange={(e) => setDate(e.target.value)} required />
+        </div>
+        <div style={{ flex: '1 1 160px' }}>
+          <label className="form-label">Name</label>
+          <input className="form-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Diwali" maxLength={60} />
+        </div>
+        <Button variant="primary" size="sm" type="submit" disabled={!date}>Add holiday</Button>
+      </form>
+      {list.length === 0 ? (
+        <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>No holidays added yet.</div>
+      ) : (
+        <div style={{ maxHeight: '260px', overflowY: 'auto', border: '1px solid var(--border-subtle)', borderRadius: '6px' }}>
+          {[...upcoming, ...past].map((h) => (
+            <div key={h.date} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '7px 12px', borderBottom: '1px solid var(--border-subtle)', fontSize: '13px', opacity: h.date < today ? 0.6 : 1 }}>
+              <span><strong>{formatDay(h.date)}</strong> &nbsp;{h.name}</span>
+              <button
+                type="button"
+                className="btn btn-outline"
+                style={{ padding: '3px 10px', fontSize: '12px' }}
+                onClick={() => { if (confirm(`Remove the holiday on ${formatDay(h.date)}?`)) setHoliday(h.date, null); }}
+              >
+                Remove
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, onNavigate }) {
+  const [tab, setTab] = useState('school');
+  const canManageTeam = hasPermission(currentUserProfile, 'manage_users');
   const storedLicense = getStoredLicense();
 
   // Live Institutional License & Days State (for Marked Red Box card)
@@ -123,6 +196,8 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
   const [isDispatchingBirthdays, setIsDispatchingBirthdays] = useState(false);
   const [birthdayDispatchNotice, setBirthdayDispatchNotice] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [leavePrompt, setLeavePrompt] = useState(null); // the page the user wanted to go to
+  const [loadedTick, setLoadedTick] = useState(0);
   const [savedNotice, setSavedNotice] = useState(false);
 
   // Per-School Custom Telegram Bot State
@@ -261,6 +336,7 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
         setLateGracePeriod(s.late_grace_minutes ?? DEFAULT_ACADEMY_SETTINGS.late_grace_minutes);
         setAutoBirthdayWishEnabled(s.auto_birthday_wish_enabled ?? DEFAULT_ACADEMY_SETTINGS.auto_birthday_wish_enabled);
         setAutoBirthdayWishChannel(s.auto_birthday_wish_channel || DEFAULT_ACADEMY_SETTINGS.auto_birthday_wish_channel);
+        setLoadedTick((n) => n + 1);
       }
     });
   }, []);
@@ -279,9 +355,25 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
     reader.readAsDataURL(file);
   };
 
+  // Unsaved changes: compare what is on screen with what was last loaded or saved
+  const formNow = JSON.stringify([instituteName, campusName, address, phone, email, logoUrl, tagline, academicYear, String(minAttendanceThreshold), String(lateGracePeriod), autoBirthdayWishChannel]);
+  const savedForm = useRef(null);
+  const isDirty = savedForm.current !== null && savedForm.current !== formNow;
+  useEffect(() => {
+    if (loadedTick > 0 && savedForm.current === null) savedForm.current = formNow;
+  }, [loadedTick, formNow]);
+  const dirtyRef = useRef(false);
+  dirtyRef.current = isDirty;
+  useEffect(() => {
+    const guard = (proceed) => (dirtyRef.current ? setLeavePrompt(() => proceed) : proceed());
+    setLeaveGuard(guard);
+    return () => clearLeaveGuard(guard);
+  }, []);
+
   const handleSaveSettings = async (e) => {
     if (e && e.preventDefault) e.preventDefault();
     setIsSaving(true);
+    const savedNow = formNow;
     try {
       await updateAcademySettings({
         academy_name: instituteName,
@@ -297,10 +389,14 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
         auto_birthday_wish_enabled: autoBirthdayWishEnabled,
         auto_birthday_wish_channel: autoBirthdayWishChannel,
       });
+      savedForm.current = savedNow;
       setSavedNotice(true);
       setTimeout(() => setSavedNotice(false), 3500);
+      return true;
     } catch (err) {
       console.error('Failed to save settings:', err);
+      alert('Settings were not saved: ' + (err.message || err));
+      return false;
     } finally {
       setIsSaving(false);
     }
@@ -357,7 +453,7 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
     } catch (err) {
       setBirthdayDispatchNotice({
         type: 'error',
-        message: err.message || 'Error occurred while dispatching birthday wishes.',
+        message: err.message || 'Error occurred while sending birthday wishes.',
       });
       setTimeout(() => setBirthdayDispatchNotice(null), 6000);
     } finally {
@@ -445,9 +541,31 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
 
   return (
     <div>
-      <div className="page-header">
+      {leavePrompt && (
+        <div className="modal-backdrop" style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 10000, padding: '16px' }}>
+          <div className="erp-card" role="dialog" style={{ maxWidth: '440px', width: '100%', padding: '24px' }}>
+            <h2 className="settings-card-title" style={{ fontSize: '17px' }}>Save your changes?</h2>
+            <p style={{ fontSize: '13px', color: 'var(--text-secondary)', margin: '8px 0 20px' }}>
+              You changed some settings but did not save them. If you go on without saving, the changes are lost.
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <Button variant="primary" icon={Save} onClick={async () => { const go = leavePrompt; if (await handleSaveSettings()) { setLeavePrompt(null); go(); } }} disabled={isSaving}>
+                {isSaving ? 'Saving...' : 'Save and continue'}
+              </Button>
+              <Button variant="outline" onClick={() => { const go = leavePrompt; setLeavePrompt(null); savedForm.current = formNow; go(); }}>
+                Continue without saving
+              </Button>
+              <Button variant="outline" onClick={() => setLeavePrompt(null)} style={{ border: 'none' }}>
+                Stay on Settings
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="page-header settings-savebar">
         <div>
-          <h1 className="page-title">Institution &amp; ERP System Settings</h1>
+          <h1 className="page-title">Settings</h1>
           <p className="page-description">
             School details, attendance rules, backup and messages
           </p>
@@ -465,13 +583,15 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
             {connectionState.loading ? 'Checking...' : 'Test connection'}
           </Button>
           )}
+          {isDirty && <span className="settings-unsaved">Not saved yet</span>}
           <Button
             variant="primary"
-            size="sm"
             icon={Save}
             onClick={handleSaveSettings}
+            disabled={isSaving}
+            className={`settings-save-btn${isDirty ? ' is-dirty' : ''}`}
           >
-            Save Configuration
+            {isSaving ? 'Saving...' : 'Save Changes'}
           </Button>
         </div>
       </div>
@@ -493,12 +613,21 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
           }}
         >
           <CheckCircle2 size={16} />
-          <span>System configuration preferences saved successfully.</span>
+          <span>Settings saved.</span>
         </div>
       )}
 
+      <div className="page-tabs" role="tablist">
+        {SETTINGS_TABS.filter((t) => t.id !== 'team' || canManageTeam).map((t) => (
+          <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'active' : ''} onClick={() => setTab(t.id)}>
+            {t.label}
+          </button>
+        ))}
+      </div>
+
       <div>
         {/* Full-Width Institutional License & Validity Card */}
+          {tab === 'licence' && (
         <div className="erp-card" style={{ padding: '24px', marginBottom: '24px', border: '1px solid var(--border-subtle)', borderLeft: '4px solid var(--gold-primary)' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px', flexWrap: 'wrap', gap: '8px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -652,7 +781,7 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ color: 'var(--text-muted)' }}>Institutional Entitlement:</span>
+                  <span style={{ color: 'var(--text-muted)' }}>School Entitlement:</span>
                   <span style={{ fontWeight: 700, color: '#15803d', display: 'inline-flex', alignItems: 'center', gap: '5px', backgroundColor: '#f0fdf4', padding: '3px 8px', borderRadius: '4px', border: '1px solid #bbf7d0', fontSize: '11.5px' }}>
                     <ShieldCheck size={13} color="#16a34a" /> Bound &amp; Active (Cryptographically Secured)
                   </span>
@@ -666,7 +795,7 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
                 </div>
 
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ color: 'var(--text-muted)' }}>Bound Workstation ID:</span>
+                  <span style={{ color: 'var(--text-muted)' }}>This computer's ID:</span>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                     <code style={{ fontSize: '10.5px', color: '#1e40af', fontFamily: 'monospace', backgroundColor: '#ffffff', padding: '2px 6px', borderRadius: '4px', border: '1px solid #cbd5e1' }} title={machineHwid}>
                       {machineHwid ? (machineHwid.length > 22 ? machineHwid.slice(0, 20) + '…' : machineHwid) : 'Authorized Machine'}
@@ -680,7 +809,7 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
                           setTimeout(() => setLicenseSyncFeedback(''), 3000);
                         }}
                         style={{ border: 'none', background: 'transparent', cursor: 'pointer', padding: '2px', color: '#64748b' }}
-                        title="Copy Workstation ID"
+                        title="Copy computer ID"
                       >
                         <Copy size={12} />
                       </button>
@@ -711,10 +840,12 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
             </div>
           </div>
         </div>
+          )}
 
-        <div className="settings-flow">
+        <div className="settings-grid">
         {/* Institute Profile & Attendance Policy */}
         <div className="settings-group">
+          {tab === 'school' && (
           <div className="erp-card" style={{ padding: '20px' }}>
             <h2
               style={{
@@ -725,28 +856,28 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
                 marginBottom: '4px',
               }}
             >
-              Institution Profile
+              School Details
             </h2>
             <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '16px' }}>
-              Official details displayed on roll sheets and guardian notification broadcasts
+              Printed on receipts, report cards and registers, and shown on teacher phones
             </p>
 
             <Input
-              label="Academy Name"
+              label="School / Institute Name"
               value={instituteName}
               onChange={(e) => setInstituteName(e.target.value)}
               placeholder="e.g. SMS Academy"
             />
 
             <Input
-              label="Campus / Branch Name"
+              label="Branch (optional)"
               value={campusName}
               onChange={(e) => setCampusName(e.target.value)}
-              placeholder="e.g. Central Campus — Main Wing"
+              placeholder="e.g. Main Branch"
             />
 
             <Input
-              label="Official Street Address"
+              label="Address"
               value={address}
               onChange={(e) => setAddress(e.target.value)}
               placeholder="e.g. 123 Education Hub, MG Road, Mumbai"
@@ -754,13 +885,13 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
               <Input
-                label="Official Contact Phone"
+                label="Phone"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder="+91 98765 43210"
               />
               <Input
-                label="Official Contact Email"
+                label="Email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="admin@institution.edu"
@@ -768,14 +899,14 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
             </div>
 
             <Input
-              label="Official Tagline / Motto"
+              label="Tagline (optional)"
               value={tagline}
               onChange={(e) => setTagline(e.target.value)}
               placeholder="e.g. Excellence in Higher Secondary & College Education"
             />
 
             <Input
-              label="Active Academic Year / Term"
+              label="Academic Year"
               value={academicYear}
               onChange={(e) => setAcademicYear(e.target.value)}
             />
@@ -791,7 +922,7 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
                   marginBottom: '6px',
                 }}
               >
-                Official Academy Logo (Printed on receipts &amp; report cards)
+                Logo (printed on receipts and report cards)
               </label>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
@@ -856,7 +987,9 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
               </div>
             </div>
           </div>
+          )}
 
+          {tab === 'attendance' && (
           <div className="erp-card" style={{ padding: '20px' }}>
             <h2
               style={{
@@ -867,33 +1000,36 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
                 marginBottom: '4px',
               }}
             >
-              Attendance &amp; Roll Call Policies
+              Attendance Rules
             </h2>
             <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '16px' }}>
-              Thresholds for triggering automated parent Telegram notices and academic flags
+              Used in the monthly register and reports
             </p>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
               <Input
-                label="Minimum Attendance Threshold (%)"
+                label="Minimum attendance (%)"
                 type="number"
                 value={minAttendanceThreshold}
                 onChange={(e) => setMinAttendanceThreshold(e.target.value)}
-                helperText="Students below this are highlighted"
+                helperText="Students below this are shown in red"
               />
               <Input
-                label="Late Arrival Grace (Minutes)"
+                label="Late after (minutes)"
                 type="number"
                 value={lateGracePeriod}
                 onChange={(e) => setLateGracePeriod(e.target.value)}
-                helperText="After which student is marked Late"
+                helperText="Coming later than this counts as Late"
               />
             </div>
           </div>
+          )}
+          {tab === 'attendance' && <HolidaysCard />}
         </div>
 
         {/* Database Storage Engine, Diagnostics, Gateway & Birthday Wishes */}
         <div className="settings-group">
+          {tab === 'backup' && (
           <div className="erp-card" style={{ padding: '20px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -906,7 +1042,7 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
                     color: 'var(--navy-950)',
                   }}
                 >
-                  {isTauriDesktop() ? 'Institution Database & Storage Engine' : 'Database'}
+                  {isTauriDesktop() ? 'Your Data and Backup' : 'Database'}
                 </h2>
               </div>
 
@@ -925,8 +1061,8 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
 
             <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '14px' }}>
               {isTauriDesktop()
-                ? '100% Offline On-Device Storage — Private, High-Performance & Secure (Zero Cloud Dependency)'
-                : 'Dual-Mode Engine: 100% Offline Local On-Device Storage or your own cloud database'}
+                ? 'All data is saved on this computer only. Keep a backup on a pen drive.'
+                : 'Data on this computer, or in your own online database'}
             </p>
 
             {/* Storage Engine Status & Backup Hub */}
@@ -979,7 +1115,7 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
                     }}
                   >
                     <HardDrive size={15} color={activeStorageMode === 'offline' ? 'var(--gold-dark)' : 'var(--text-muted)'} />
-                    <span>Offline Local Engine</span>
+                    <span>On this computer</span>
                   </button>
 
                   <button
@@ -1170,41 +1306,26 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
               }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ color: 'var(--text-muted)' }}>School / Tenant:</span>
+                <span style={{ color: 'var(--text-muted)' }}>School:</span>
                 <span style={{ fontWeight: 600, color: 'var(--navy-900)' }}>
-                  {storedLicense?.schoolName || supabaseConfig.schoolName || 'Primary Institution'}
+                  {storedLicense?.schoolName || supabaseConfig.schoolName || '—'}
                 </span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ color: 'var(--text-muted)' }}>License Mode:</span>
+                <span style={{ color: 'var(--text-muted)' }}>Licence:</span>
                 <span style={{ fontWeight: 600, color: storedLicense?.status === 'trial_active' ? 'var(--gold-dark)' : 'var(--status-present)' }}>
                   {storedLicense?.status === 'trial_active'
-                    ? `30-Day Trial (${storedLicense.daysRemaining ?? 30} Days Left)`
-                    : (storedLicense?.status || 'Active Institutional')}
+                    ? `Trial (${storedLicense.daysRemaining ?? ''} days left)`
+                    : (storedLicense?.status || 'Active School')}
                 </span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ color: 'var(--text-muted)' }}>Database Isolation:</span>
+                <span style={{ color: 'var(--text-muted)' }}>Data saved:</span>
                 <span style={{ color: isTauriDesktop() ? '#15803d' : (supabaseConfig.isCustomSchoolDb ? '#15803d' : 'var(--navy-700)'), fontWeight: 600 }}>
-                  {isTauriDesktop() ? '100% Isolated Local On-Device Database' : (supabaseConfig.isCustomSchoolDb ? 'Own cloud database' : 'Default cloud database')}
+                  {isTauriDesktop() ? 'On this computer only' : (supabaseConfig.isCustomSchoolDb ? 'Own cloud database' : 'Default cloud database')}
                 </span>
               </div>
-              {isTauriDesktop() ? (
-                <>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ color: 'var(--text-muted)' }}>Engine Architecture:</span>
-                    <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 600, color: '#166534' }}>
-                      SQLite / IndexedDB Local Storage
-                    </span>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ color: 'var(--text-muted)' }}>Data Privacy:</span>
-                    <span style={{ color: 'var(--navy-900)', fontWeight: 600 }}>
-                      Client Private Machine (No Cloud Leakage)
-                    </span>
-                  </div>
-                </>
-              ) : (
+              {!isTauriDesktop() && (
                 <>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <span style={{ color: 'var(--text-muted)' }}>Configured URL:</span>
@@ -1240,7 +1361,9 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
               )}
             </div>
           </div>
+          )}
 
+          {tab === 'messages' && (
           <div className="erp-card" style={{ padding: '24px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px', flexWrap: 'wrap', gap: '10px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -1268,10 +1391,10 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
                       margin: 0,
                     }}
                   >
-                    Automated Parent Alert &amp; SMS Gateway
+                    Telegram for Parents
                   </h2>
                   <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: 0 }}>
-                    Enterprise automated dispatch engine for real-time parent notifications.
+                    Your school's Telegram bot sends attendance, fee and result messages to parents who joined. Needs internet.
                   </p>
                 </div>
               </div>
@@ -1288,7 +1411,7 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
                     border: `1px solid ${customBotToken ? '#bbf7d0' : '#fde68a'}`,
                   }}
                 >
-                  {customBotToken ? '🟢 Gateway Active & Ready' : '🟡 Setup Required'}
+                  {customBotToken ? '🟢 Bot set up' : '🟡 Not set up yet'}
                 </span>
                 <Button
                   variant="outline"
@@ -1297,34 +1420,8 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
                   icon={showGatewayCredentials ? EyeOff : Lock}
                   style={{ fontSize: '11.5px', padding: '4px 10px' }}
                 >
-                  {showGatewayCredentials ? 'Hide Config' : 'Admin Unlock'}
+                  {showGatewayCredentials ? 'Hide' : 'Set up bot'}
                 </Button>
-              </div>
-            </div>
-
-            {/* High-level status overview */}
-            <div
-              style={{
-                backgroundColor: 'var(--bg-subtle)',
-                borderRadius: '8px',
-                padding: '12px 14px',
-                marginBottom: '16px',
-                border: '1px solid var(--border-subtle)',
-                display: 'grid',
-                gridTemplateColumns: '1fr 1fr',
-                gap: '10px',
-                fontSize: '12px',
-              }}
-            >
-              <div>
-                <span style={{ color: 'var(--text-muted)' }}>Dispatch Mode:</span>{' '}
-                <strong style={{ color: 'var(--navy-950)' }}>
-                  {telegramStatus.webhook?.url ? 'Cloud Webhook' : 'High-Speed Desktop Direct'}
-                </strong>
-              </div>
-              <div>
-                <span style={{ color: 'var(--text-muted)' }}>Channel Security:</span>{' '}
-                <strong style={{ color: '#166534' }}>End-to-End Encrypted</strong>
               </div>
             </div>
 
@@ -1362,23 +1459,23 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
                 }}
               >
                 <div style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--navy-950)', marginBottom: '12px' }}>
-                  🔒 Gateway Authentication Credentials (Restricted)
+                  Bot details (from @BotFather in Telegram)
                 </div>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', marginBottom: '16px' }}>
                   <Input
-                    label="Gateway Dispatch Handle"
+                    label="Bot username"
                     value={customBotUsername}
                     onChange={(e) => setCustomBotUsername(e.target.value)}
-                    placeholder="e.g. SMSNotificationEngine"
+                    placeholder="e.g. MySchoolBot"
                   />
 
                   <Input
-                    label="Gateway Secret Key (Encrypted)"
+                    label="Bot token"
                     type="password"
                     value={customBotToken}
                     onChange={(e) => setCustomBotToken(e.target.value)}
-                    placeholder="Enter proprietary secret key"
+                    placeholder="Paste the token BotFather gave you"
                   />
                 </div>
 
@@ -1390,7 +1487,7 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
                     onClick={handleTestCustomBot}
                     disabled={testingBot || !customBotToken}
                   >
-                    {testingBot ? 'Testing...' : 'Test Gateway Connection'}
+                    {testingBot ? 'Testing...' : 'Test bot'}
                   </Button>
                   <Button
                     variant="primary"
@@ -1398,7 +1495,7 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
                     icon={Save}
                     onClick={handleSaveCustomBot}
                   >
-                    Save Credentials
+                    Save bot
                   </Button>
                 </div>
 
@@ -1410,7 +1507,7 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
                     disabled={isConfiguringWebhook}
                     title="Clear any registered webhook and switch to direct polling"
                   >
-                    {isConfiguringWebhook ? 'Switching...' : 'Switch to High-Speed Desktop Direct Dispatch'}
+                    {isConfiguringWebhook ? 'Fixing...' : 'Fix bot (send from this PC)'}
                   </Button>
                   <Button
                     variant="outline"
@@ -1419,7 +1516,7 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
                     onClick={fetchTelegramStatus}
                     disabled={telegramStatus.loading}
                   >
-                    {telegramStatus.loading ? 'Checking...' : 'Refresh Gateway Diagnostics'}
+                    {telegramStatus.loading ? 'Checking...' : 'Check bot'}
                   </Button>
                 </div>
               </div>
@@ -1434,13 +1531,15 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
                   onClick={handleTestCustomBot}
                   disabled={testingBot || !customBotToken}
                 >
-                  {testingBot ? 'Testing...' : 'Verify Gateway Status'}
+                  {testingBot ? 'Testing...' : 'Test bot'}
                 </Button>
               </div>
             )}
           </div>
+          )}
 
           {/* Automated Birthday Wishes Policy & Channel Dispatcher */}
+          {tab === 'messages' && (
           <div className="erp-card" style={{ padding: '24px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px', flexWrap: 'wrap', gap: '12px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -1548,7 +1647,7 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
                   marginBottom: '8px',
                 }}
               >
-                Delivery Dispatch Channel:
+                Delivery Send Channel:
               </label>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '8px' }}>
@@ -1698,19 +1797,20 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
                 onClick={handleManualBirthdayDispatch}
                 disabled={isDispatchingBirthdays}
               >
-                {isDispatchingBirthdays ? 'Dispatching Wishes...' : "Trigger Today's Birthday Dispatch Now"}
+                {isDispatchingBirthdays ? 'Sending Wishes...' : "Trigger Today's Birthday Send Now"}
               </Button>
             </div>
           </div>
+          )}
         </div>
         </div>
       </div>
 
       {/* Message Center & Notification Templates Configurator */}
-      <MessageCenter />
+      {tab === 'messages' && <MessageCenter />}
 
       {/* Staff & Role-Based Access Control Section */}
-      <UsersManagement currentUserProfile={currentUserProfile} />
+      {tab === 'team' && <UsersManagement currentUserProfile={currentUserProfile} />}
     </div>
   );
 }

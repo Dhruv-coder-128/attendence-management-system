@@ -54,7 +54,7 @@ export default function MessageCenter() {
     pending_amount: '15,000',
     total_amount: '45,000',
     due_date: new Date(Date.now() + 15 * 86400000).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
-    exam_name: 'Mid-Term Board Assessment',
+    exam_name: 'Mid-Term Board Exam',
     score: '88',
     max_marks: '100',
     percentage: '88',
@@ -196,7 +196,7 @@ export default function MessageCenter() {
               Message Center &amp; Notification Formats
             </h2>
             <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: '2px 0 0 0' }}>
-              Customize and preview exact automated Telegram notification text sent to parents and guardians
+              Customize and preview exact automated Telegram notification text sent to parents and parents
             </p>
           </div>
         </div>
@@ -431,7 +431,7 @@ export default function MessageCenter() {
         <div>
           <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--navy-900)', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
             <Sparkles size={14} color="var(--gold-dark)" />
-            <span>Live Telegram Guardian Preview</span>
+            <span>Live Telegram Parent Preview</span>
           </div>
 
           <div

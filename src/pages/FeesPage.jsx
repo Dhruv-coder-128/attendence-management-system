@@ -23,6 +23,7 @@ import Pagination from '../components/common/Pagination';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import {
   recordFeePayment,
+  setStudentTotalFee,
   computeFeeStatus,
 } from '../lib/feeService';
 import { sendVerifiedFeeReminder } from '../lib/telegramClient';
@@ -230,9 +231,18 @@ export default function FeesPage({ onRefreshCounts }) {
       return;
     }
 
+    const oldTotal = Number(selectedStudentForPayment.student_fees?.[0]?.total_amount ?? selectedStudentForPayment.tuition_fee ?? 0) || 0;
+    const newCourseFee = paymentData.totalFee === undefined ? oldTotal : Number(paymentData.totalFee) || 0;
+    const paidSoFar = Number(selectedStudentForPayment.student_fees?.[0]?.paid_amount ?? selectedStudentForPayment.fee_paid ?? 0) || 0;
+    if (newCourseFee <= 0 || newCourseFee < paidSoFar) {
+      alert(newCourseFee <= 0 ? 'Enter the total course fee of this student.' : 'The total course fee cannot be less than the amount already paid.');
+      return;
+    }
+
     setIsSubmittingPayment(true);
     try {
-      const feeRec = selectedStudentForPayment.student_fees?.[0];
+      if (newCourseFee !== oldTotal) await setStudentTotalFee(selectedStudentForPayment.id, newCourseFee);
+      const feeRec = newCourseFee !== oldTotal ? null : selectedStudentForPayment.student_fees?.[0];
       const res = await recordFeePayment({
         studentId: selectedStudentForPayment.id,
         amount: amt,
@@ -240,8 +250,8 @@ export default function FeesPage({ onRefreshCounts }) {
         referenceNo: paymentData.referenceNo,
         notes: paymentData.notes,
         existingFeeRecord: feeRec || {
-          total_amount: Number(selectedStudentForPayment.tuition_fee || 0),
-          paid_amount: Number(selectedStudentForPayment.fee_paid || 0),
+          total_amount: newCourseFee,
+          paid_amount: paidSoFar,
           academic_year: '2026-27',
         },
       });
@@ -317,10 +327,10 @@ export default function FeesPage({ onRefreshCounts }) {
 
       if (res.ok) {
         showNotice(
-          `Fee reminder sent via Telegram to ${res.sentCount || 1} verified guardian(s) of ${student.full_name}!`
+          `Fee reminder sent via Telegram to ${res.sentCount || 1} verified parent(s) of ${student.full_name}!`
         );
       } else {
-        showNotice(res.error || 'Failed to dispatch Telegram fee reminder.', true);
+        showNotice(res.error || 'Failed to send Telegram fee reminder.', true);
       }
     } catch (err) {
       showNotice(err.message || 'Error sending Telegram fee reminder.', true);
@@ -336,7 +346,7 @@ export default function FeesPage({ onRefreshCounts }) {
         <div>
           <h1 className="page-title">Fees</h1>
           <p className="page-description">
-            Track student tuition installments, record fee payments, and send Telegram reminders to guardians
+            Track student tuition installments, record fee payments, and send Telegram reminders to parents
           </p>
         </div>
 
@@ -460,7 +470,7 @@ export default function FeesPage({ onRefreshCounts }) {
               className="form-input"
               style={{ width: 'auto', fontSize: '13px' }}
             >
-              <option value="ALL">All Batches</option>
+              <option value="ALL">All Classes</option>
               {batches.map((b) => (
                 <option key={b.id} value={b.id}>
                   {b.name}
@@ -496,7 +506,7 @@ export default function FeesPage({ onRefreshCounts }) {
             <thead>
               <tr>
                 <th>Student</th>
-                <th>Batch</th>
+                <th>Class</th>
                 <th style={{ textAlign: 'right' }}>Total Fee</th>
                 <th style={{ textAlign: 'right' }}>Paid</th>
                 <th style={{ textAlign: 'right' }}>Pending</th>
@@ -628,7 +638,7 @@ export default function FeesPage({ onRefreshCounts }) {
                             size="sm"
                             icon={Eye}
                             onClick={() => setDossierStudent(s)}
-                            title="View Full Dossier"
+                            title="View Full Profile"
                           />
                         </div>
                       </td>
@@ -657,11 +667,12 @@ export default function FeesPage({ onRefreshCounts }) {
         subtitle="Record a payment and update the student balance"
       >
         {selectedStudentForPayment && (() => {
-          const totalFee = Number(
+          const savedTotal = Number(
             selectedStudentForPayment?.student_fees?.[0]?.total_amount ??
             selectedStudentForPayment?.tuition_fee ??
             0
           );
+          const totalFee = paymentData.totalFee === undefined ? savedTotal : Number(paymentData.totalFee) || 0;
           const alreadyPaid = Number(
             selectedStudentForPayment?.student_fees?.[0]?.paid_amount ??
             selectedStudentForPayment?.fee_paid ??
@@ -726,6 +737,17 @@ export default function FeesPage({ onRefreshCounts }) {
                   </span>
                 </div>
               </div>
+
+              <Input
+                label="Total Course Fee for this Year (₹)"
+                type="number"
+                min="0"
+                placeholder="e.g. 25000"
+                value={paymentData.totalFee === undefined ? (savedTotal || '') : paymentData.totalFee}
+                onChange={(e) => setPaymentData({ ...paymentData, totalFee: e.target.value })}
+                helperText={savedTotal ? 'Change it only to correct the fee of this student' : 'Not set yet: enter it once, then record payments'}
+                required
+              />
 
               <div>
                 <Input

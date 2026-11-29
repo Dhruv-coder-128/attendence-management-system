@@ -1,4 +1,5 @@
 pub mod hub_server;
+mod pdf;
 
 use hub_server::{HubServerInfo, SharedHubState};
 use serde_json::{json, Value};
@@ -260,7 +261,8 @@ pub fn run() {
             backup_default_dir,
             write_backup,
             list_backups,
-            read_backup
+            read_backup,
+            pdf::save_pdf
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -1,6 +1,6 @@
 import { supabase } from './supabase.js';
 
-import { todayLocal } from './dateUtils';
+import { todayLocal } from './dateUtils.js';
 /**
  * Client-Side Telegram & Parent Communications Service
  * SMS — Student Management System
@@ -669,7 +669,7 @@ export async function sendBatchBroadcastNotification({
       onProgress({
         current: i + 1,
         total,
-        parentName: parent.full_name || 'Guardian',
+        parentName: parent.full_name || 'Parent',
       });
     }
 
@@ -709,7 +709,7 @@ export async function sendBatchBroadcastNotification({
               parseMode: '',
             });
           } catch (mErr) {
-            console.warn('Subsequent attachment dispatch note:', mErr);
+            console.warn('Subsequent attachment send note:', mErr);
           }
         }
       }
@@ -752,7 +752,7 @@ export async function sendBatchAttendanceNotifications({
   forceAll = false,
 }) {
   if (!batchId || !date) {
-    return { success: false, error: 'Cohort / Batch and Date are required.' };
+    return { success: false, error: 'Class and Date are required.' };
   }
 
   // 1. Try serverless endpoint first if running in web deployment
@@ -804,7 +804,7 @@ export async function sendBatchAttendanceNotifications({
       .eq('id', batchId)
       .maybeSingle();
 
-    const batchName = batchData?.name || 'Academic Cohort';
+    const batchName = batchData?.name || 'Academic Class';
 
     // Fetch all attendance records for this batch and date
     const { data: attendanceRecords } = await supabase
@@ -817,7 +817,7 @@ export async function sendBatchAttendanceNotifications({
     if (rawRecords.length === 0) {
       return {
         success: false,
-        error: 'No attendance records recorded for this batch on the selected date.',
+        error: 'No attendance records recorded for this class on the selected date.',
       };
     }
 
@@ -880,7 +880,7 @@ export async function sendBatchAttendanceNotifications({
         details.push({
           studentName: student?.full_name || 'Student',
           rollNo: student?.roll_no || 'N/A',
-          parentName: parent?.full_name || 'Guardian',
+          parentName: parent?.full_name || 'Parent',
           status: 'already_notified',
           chatId: parent?.telegram_chat_id,
         });
@@ -892,9 +892,9 @@ export async function sendBatchAttendanceNotifications({
         details.push({
           studentName: student?.full_name || 'Student',
           rollNo: student?.roll_no || 'N/A',
-          parentName: parent?.full_name || 'Unlinked Guardian',
+          parentName: parent?.full_name || 'Unlinked Parent',
           status: 'pending_linking',
-          reason: 'Guardian Telegram account not yet linked or verified',
+          reason: 'Parent Telegram account not yet linked or verified',
         });
         continue;
       }
@@ -972,10 +972,10 @@ export async function sendBatchAttendanceNotifications({
       date,
     };
   } catch (clientErr) {
-    console.error('Client-side batch attendance dispatcher error:', clientErr);
+    console.error('Client-side class attendance dispatcher error:', clientErr);
     return {
       success: false,
-      error: 'Error processing batch dispatch: ' + clientErr.message,
+      error: 'Error processing class send: ' + clientErr.message,
     };
   }
 }
@@ -1025,7 +1025,7 @@ export async function sendVerifiedAttendanceNotice({
       };
     }
   } catch (err) {
-    console.warn('Serverless notice endpoint unavailable, checking client bot dispatch:', err);
+    console.warn('Serverless notice endpoint unavailable, checking client bot send:', err);
   }
 
   // 2. Client-side direct bot dispatch
@@ -1037,7 +1037,7 @@ export async function sendVerifiedAttendanceNotice({
     return {
       success: false,
       requiresLinking: true,
-      error: 'Guardian Telegram account is not yet linked or verified.',
+      error: 'Parent Telegram account is not yet linked or verified.',
       deepLink: getParentTelegramDeepLink(student.id),
     };
   }
@@ -1077,7 +1077,7 @@ export async function sendVerifiedAttendanceNotice({
 
   return {
     success: false,
-    error: sendRes.error || 'Failed to dispatch Telegram message via Telegram Bot API.',
+    error: sendRes.error || 'Failed to send Telegram message via Telegram Bot API.',
   };
 }
 
@@ -1096,19 +1096,19 @@ export function getWhatsAppShareUrl(parent, studentNames = '', deepLinkUrl = '')
     cleanPhone = `91${cleanPhone}`;
   }
 
-  const wardText = studentNames ? ` for your ward *${studentNames}*` : '';
+  const wardText = studentNames ? ` for your child *${studentNames}*` : '';
   const messageText = `
 Namaste *${parent.full_name || 'Guardian'}*,
 
 This is an official invitation from *SMS — Student Management System*${wardText}.
 
-To receive instant daily roll call attendance notifications directly on your phone:
+To receive instant daily attendance notifications directly on your phone:
 👉 *Click here to connect:* ${deepLinkUrl}
 
 *Instructions:*
 1. Tap the link above to open Telegram.
 2. Tap *START* at the bottom of the chat.
-3. Tap *✅ Yes, This is my child* to verify your student ward and connect instantly.
+3. Tap *✅ Yes, This is my child* to verify your student and connect instantly.
 
 _SMS — Student Management System_
 `.trim();
@@ -1244,7 +1244,7 @@ export async function sendVerifiedFeeReminder(studentOrParams, feeRecordArg, tar
         return {
           success: true,
           ok: true,
-          message: result.message || 'Tuition fee reminder dispatched successfully!',
+          message: result.message || 'Tuition fee reminder sent successfully!',
           recipientsCount: result.recipientsCount || 1,
           details: result.details || [],
         };
@@ -1256,7 +1256,7 @@ export async function sendVerifiedFeeReminder(studentOrParams, feeRecordArg, tar
       };
     }
   } catch (err) {
-    console.warn('Serverless fee reminder endpoint unavailable, using direct client dispatch:', err);
+    console.warn('Serverless fee reminder endpoint unavailable, using direct client send:', err);
   }
 
   // 2. Client-side Direct Bot Fallback
@@ -1293,7 +1293,7 @@ export async function sendVerifiedFeeReminder(studentOrParams, feeRecordArg, tar
       return {
         success: false,
         ok: false,
-        error: `Guardian Telegram account is not yet linked or verified for ${studentData.full_name}.`,
+        error: `Parent Telegram account is not yet linked or verified for ${studentData.full_name}.`,
       };
     }
 
@@ -1328,7 +1328,7 @@ export async function sendVerifiedFeeReminder(studentOrParams, feeRecordArg, tar
       return {
         success: true,
         ok: true,
-        message: `Tuition fee reminder sent to ${sent} verified guardian(s) of ${studentData.full_name}!`,
+        message: `Tuition fee reminder sent to ${sent} verified parent(s) of ${studentData.full_name}!`,
         recipientsCount: sent,
       };
     }
@@ -1342,123 +1342,109 @@ export async function sendVerifiedFeeReminder(studentOrParams, feeRecordArg, tar
     return {
       success: false,
       ok: false,
-      error: 'Error dispatching fee reminder: ' + clientErr.message,
+      error: 'Error sending fee reminder: ' + clientErr.message,
     };
   }
 }
 
 /**
- * Dispatches verified examination results to linked guardians via serverless API or direct bot
+ * Sends each student's exam result to their parents.
+ * Parents connected on Telegram get it automatically. For everyone else the result comes back with a
+ * ready WhatsApp link (whatsappUrl), so the office can send those with one click each.
+ * Only saved marks are sent; students without marks are left out.
  */
-export async function sendExamResultsTelegram({ examId, studentId = null, examData = null, marksData = null }) {
-  if (!examId && !examData) {
-    return { success: false, ok: false, error: 'Valid examId or examData is required.' };
-  }
+export async function sendExamResultsTelegram({ examId, examData = null, marksData = null }) {
+  const exam = examData;
+  if (!exam || !examId) return { success: false, ok: false, error: 'Choose an exam first.' };
 
-  // 1. Try serverless endpoint first
-  try {
-    const headers = await getAuthHeaders();
-    const response = await fetch('/api/telegram-notify', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        action: 'exam_results',
-        examId: examId || examData?.id,
-        studentId,
-        examData,
-        marksData,
-      }),
+  // Students with a saved mark (or marked absent)
+  const graded = (marksData || []).filter((m) => m.is_absent || (m.marks_obtained !== '' && m.marks_obtained !== null && m.marks_obtained !== undefined));
+  if (graded.length === 0) return { success: false, ok: false, error: 'No marks are saved for this exam yet. Enter the marks and press Save first.' };
+
+  // Parents of those students (every linked parent, not only the first)
+  const ids = graded.map((m) => m.student_id);
+  const { data: links, error: linkErr } = await supabase
+    .from('parent_students')
+    .select('student_id, parents:parent_id ( id, full_name, phone, telegram_chat_id, is_verified )')
+    .in('student_id', ids);
+  if (linkErr) return { success: false, ok: false, error: 'Could not read the parents list: ' + linkErr.message };
+  const parentsOf = {};
+  (links || []).forEach((l) => {
+    if (l.parents) (parentsOf[l.student_id] ||= []).push(l.parents);
+  });
+
+  const settings = getSchoolTelegramSettings();
+  const botToken = settings.botToken?.trim();
+  const total = Number(exam.total_marks) || 100;
+  const pass = Number(exam.passing_marks) || 35;
+  const schoolName = (() => {
+    try { return JSON.parse(localStorage.getItem('erp_academy_branding') || '{}').academy_name || settings.botName || ''; } catch { return settings.botName || ''; }
+  })();
+
+  const results = [];
+  let sentCount = 0;
+  let failedCount = 0;
+  for (const m of graded) {
+    const marks = Number(m.marks_obtained);
+    const pct = m.is_absent ? 0 : Math.round((marks / total) * 100);
+    const message = renderNotificationMessage('exam_result', {
+      student_name: m.full_name || 'Student',
+      roll_no: m.roll_no ?? '',
+      exam_name: exam.name || 'Exam',
+      score: m.is_absent ? 'Absent' : marks,
+      max_marks: total,
+      percentage: pct,
+      grade: m.is_absent ? 'Absent' : marks >= pass ? 'Pass ✅' : 'Fail ❌',
+      school_name: schoolName,
     });
-
-    const contentType = response.headers.get('content-type') || '';
-    if (contentType.includes('application/json')) {
-      const result = await response.json();
-      if (response.ok && result.ok) {
-        return {
-          success: true,
-          ok: true,
-          message: result.message || 'Exam results dispatched to guardians successfully!',
-          sentCount: result.sentCount || 0,
-          failedCount: result.failedCount || 0,
-          skippedCount: result.skippedCount || 0,
-          details: result.details || [],
-        };
+    const parents = parentsOf[m.student_id] || [];
+    const onTelegram = parents.filter((p) => p.is_verified && p.telegram_chat_id);
+    let telegram = 'not_connected';
+    if (onTelegram.length && botToken) {
+      let delivered = 0;
+      for (const p of onTelegram) {
+        const res = await sendDirectTelegramMessage(botToken, p.telegram_chat_id, message);
+        if (res.ok) delivered++;
       }
-
-      return {
-        success: false,
-        ok: false,
-        error: result.error || `Server responded with HTTP ${response.status}`,
-      };
+      telegram = delivered ? 'sent' : 'failed';
+      if (delivered) sentCount++;
+      else failedCount++;
+    } else if (onTelegram.length) {
+      telegram = 'no_bot';
     }
-  } catch (err) {
-    console.warn('Serverless exam alert endpoint unavailable, checking direct client dispatch:', err);
+    const withPhone = parents.find((p) => String(p.phone || '').replace(/\D/g, '').length >= 10);
+    let phone = withPhone ? String(withPhone.phone).replace(/\D/g, '') : '';
+    if (phone.length === 10) phone = `91${phone}`;
+    results.push({
+      student_id: m.student_id,
+      full_name: m.full_name,
+      roll_no: m.roll_no,
+      parentName: withPhone?.full_name || parents[0]?.full_name || '',
+      telegram,
+      // WhatsApp has no * bold in plain links; keep the text simple
+      whatsappUrl: phone ? `https://wa.me/${phone}?text=${encodeURIComponent(message.replace(/\*/g, '').replace(/_/g, ''))}` : '',
+    });
   }
 
-  // 2. Client-side Direct Bot Fallback
-  try {
-    const schoolSettings = getSchoolTelegramSettings();
-    const botToken = schoolSettings.botToken?.trim();
-
-    if (!botToken) {
-      return {
-        success: false,
-        ok: false,
-        error: 'Please configure your School Telegram Bot Token in Settings to send live exam alerts.',
-      };
-    }
-
-    const marks = marksData || [];
-    let sentCount = 0;
-    let failedCount = 0;
-    let skippedCount = 0;
-
-    for (const mark of marks) {
-      const student = mark.students;
-      const parent = student?.parent_students?.[0]?.parents;
-
-      if (!parent || !parent.telegram_chat_id || !parent.is_verified) {
-        skippedCount++;
-        continue;
-      }
-
-      const scoreText = mark.is_absent ? 'ABSENT' : `${mark.marks_obtained} / ${examData?.total_marks || 100}`;
-      const statusText = mark.is_absent ? 'Absent' : (Number(mark.marks_obtained) >= Number(examData?.passing_marks || 35) ? 'PASSED ✅' : 'FAILED ❌');
-
-      const msg = renderNotificationMessage('exam_result', {
-        student_name: student?.full_name || 'Student',
-        roll_no: student?.roll_no || 'N/A',
-        exam_name: examData?.name || 'Academic Assessment',
-        score: scoreText,
-        max_marks: examData?.total_marks || 100,
-        percentage: mark.is_absent ? 0 : Math.round(((mark.marks_obtained || 0) / (examData?.total_marks || 100)) * 100),
-        grade: statusText,
-        school_name: schoolSettings.botName || 'School Management System',
-      });
-
-      const sendRes = await sendDirectTelegramMessage(botToken, parent.telegram_chat_id, msg);
-      if (sendRes.ok) {
-        sentCount++;
-      } else {
-        failedCount++;
-      }
-    }
-
-    return {
-      success: true,
-      ok: true,
-      message: `Exam notices dispatched: ${sentCount} sent, ${failedCount} failed, ${skippedCount} unlinked guardians.`,
-      sentCount,
-      failedCount,
-      skippedCount,
-    };
-  } catch (clientErr) {
-    return {
-      success: false,
-      ok: false,
-      error: 'Error dispatching exam results: ' + clientErr.message,
-    };
+  if (sentCount > 0) {
+    try {
+      await supabase.from('exam_marks').update({ notified_guardians: true }).eq('exam_id', examId).in('student_id', results.filter((r) => r.telegram === 'sent').map((r) => r.student_id));
+    } catch {}
   }
+
+  const notSent = results.length - sentCount;
+  return {
+    success: true,
+    ok: true,
+    sentCount,
+    failedCount,
+    skippedCount: notSent - failedCount,
+    results,
+    noBot: !botToken,
+    message: sentCount
+      ? `Result sent on Telegram for ${sentCount} student(s).${notSent ? ` ${notSent} more can be sent on WhatsApp.` : ''}`
+      : `Not sent on Telegram (${!botToken ? 'Telegram is not set up in Settings' : 'no parent of these students has joined on Telegram'}). Send on WhatsApp instead.`,
+  };
 }
 
 // =====================================================================
@@ -1470,27 +1456,27 @@ export const TEMPLATES_STORAGE_KEY = 'sms_notification_templates';
 export const DEFAULT_NOTIFICATION_TEMPLATES = {
   attendance_present: {
     title: 'Attendance (Present)',
-    template: `📚 *Daily Attendance Notification — Present*\n\nDear Guardian,\nYour ward *{student_name}* (Roll No: *{roll_no}*) of batch *{batch_name}* was marked *PRESENT* on *{date}*.\n\n_{school_name}_`,
+    template: `📚 *Daily Attendance Notification — Present*\n\nDear Parent,\nYour child *{student_name}* (Roll No: *{roll_no}*) of class *{batch_name}* was marked *PRESENT* on *{date}*.\n\n_{school_name}_`,
     variables: ['student_name', 'roll_no', 'batch_name', 'date', 'school_name'],
   },
   attendance_absent: {
     title: 'Attendance (Absent)',
-    template: `⚠️ *Daily Attendance Alert — Absent*\n\nDear Guardian,\nYour ward *{student_name}* (Roll No: *{roll_no}*) of batch *{batch_name}* was marked *ABSENT* on *{date}*.\nIf this was unexpected, please contact the academy office immediately.\n\n_{school_name}_`,
+    template: `⚠️ *Daily Attendance Alert — Absent*\n\nDear Parent,\nYour child *{student_name}* (Roll No: *{roll_no}*) of class *{batch_name}* was marked *ABSENT* on *{date}*.\nIf this was unexpected, please contact the academy office immediately.\n\n_{school_name}_`,
     variables: ['student_name', 'roll_no', 'batch_name', 'date', 'school_name'],
   },
   attendance_late: {
     title: 'Attendance (Late)',
-    template: `⏰ *Daily Attendance Alert — Late Arrival*\n\nDear Guardian,\nYour ward *{student_name}* (Roll No: *{roll_no}*) of batch *{batch_name}* arrived *LATE* on *{date}*.\n\n_{school_name}_`,
+    template: `⏰ *Daily Attendance Alert — Late Arrival*\n\nDear Parent,\nYour child *{student_name}* (Roll No: *{roll_no}*) of class *{batch_name}* arrived *LATE* on *{date}*.\n\n_{school_name}_`,
     variables: ['student_name', 'roll_no', 'batch_name', 'date', 'school_name'],
   },
   fee_reminder: {
     title: 'Tuition Fee Milestone Reminder',
-    template: `💳 *Tuition Fee Milestone Reminder*\n\nDear Guardian,\nThis is a gentle reminder that tuition fees for *{student_name}* (Roll No: *{roll_no}*) has a pending balance of *₹{pending_amount}*.\nDue Date: *{due_date}*\n\nPlease clear the pending balance to avoid administrative delay.\n\n_{school_name}_`,
+    template: `💳 *Tuition Fee Milestone Reminder*\n\nDear Parent,\nThis is a gentle reminder that tuition fees for *{student_name}* (Roll No: *{roll_no}*) has a pending balance of *₹{pending_amount}*.\nDue Date: *{due_date}*\n\nPlease clear the pending balance to avoid administrative delay.\n\n_{school_name}_`,
     variables: ['student_name', 'roll_no', 'pending_amount', 'total_amount', 'due_date', 'school_name'],
   },
   exam_result: {
     title: 'Exam Evaluation & Results',
-    template: `🏆 *Academic Evaluation Report Card*\n\nDear Guardian,\nResults for *{exam_name}* have been published:\nStudent: *{student_name}* (Roll No: *{roll_no}*)\nScore: *{score} / {max_marks}* (*{percentage}%*)\nResult: *{grade}*\n\n_{school_name}_`,
+    template: `🏆 *Exam Result*\n\nDear Parent,\nResults for *{exam_name}* have been published:\nStudent: *{student_name}* (Roll No: *{roll_no}*)\nScore: *{score} / {max_marks}* (*{percentage}%*)\nResult: *{grade}*\n\n_{school_name}_`,
     variables: ['student_name', 'roll_no', 'exam_name', 'score', 'max_marks', 'percentage', 'grade', 'school_name'],
   },
   birthday_greeting: {
@@ -1792,9 +1778,9 @@ export async function syncTelegramBotUpdates() {
         const s = studentsList.find((st) => st.id === l.student_id);
         if (s) {
           const b = batchesList.find((bt) => bt.id === s.batch_id);
-          const batchName = b ? b.name : 'Cohort';
+          const batchName = b ? b.name : 'Class';
           const adm = s.admission_no || s.roll_no || 'N/A';
-          linesHtml.push(`👤 <b>${s.full_name}</b> (Adm: <code>${adm}</code>, Batch: ${batchName})`);
+          linesHtml.push(`👤 <b>${s.full_name}</b> (Adm: <code>${adm}</code>, Class: ${batchName})`);
           linesPlain.push(`${s.full_name} (${adm})`);
         }
       }
@@ -1903,7 +1889,7 @@ export async function syncTelegramBotUpdates() {
                   body: JSON.stringify({
                     chat_id: chatId,
                     message_id: messageId,
-                    text: `🎉 <b>Account Successfully Connected!</b>\n\nNamaste <b>${matchedParent.full_name}</b>,\nYour Telegram account has been verified and connected to <b>SMS — Student Management System</b> for:\n\n${wards.html}\n\nYou will automatically receive official daily roll call attendance alerts, fee reminders, and academic notices directly in this chat.`,
+                    text: `🎉 <b>Account Successfully Connected!</b>\n\nNamaste <b>${matchedParent.full_name}</b>,\nYour Telegram account has been verified and connected to <b>SMS — Student Management System</b> for:\n\n${wards.html}\n\nYou will automatically receive official daily attendance alerts, fee reminders, and academic notices directly in this chat.`,
                     parse_mode: 'HTML',
                   }),
                 });
@@ -1932,7 +1918,7 @@ export async function syncTelegramBotUpdates() {
                 body: JSON.stringify({
                   chat_id: chatId,
                   message_id: messageId,
-                  text: `❌ <b>Connection Cancelled</b>\n\nConnection request was cancelled. If you are a parent or guardian of an enrolled student and believe this was an error, please contact the academy office or request a new invitation link.`,
+                  text: `❌ <b>Connection Cancelled</b>\n\nConnection request was cancelled. If you are a parent of an enrolled student and believe this was an error, please contact the academy office or request a new invitation link.`,
                   parse_mode: 'HTML',
                 }),
               });
@@ -2005,7 +1991,7 @@ export async function syncTelegramBotUpdates() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                   chat_id: chatId,
-                  text: `👋 <b>Namaste ${matchedParent.full_name}!</b>\n\n❓ <b>Please Confirm Student Association:</b>\nAre you the parent / guardian of:\n\n${wards.html}\n\n🏫 <b>SMS — Student Management System</b>\n\nTap <b>✅ Yes, This is my child</b> below to connect your Telegram account and start receiving instant daily attendance alerts:`,
+                  text: `👋 <b>Namaste ${matchedParent.full_name}!</b>\n\n❓ <b>Please Confirm Student Association:</b>\nAre you the parent of:\n\n${wards.html}\n\n🏫 <b>SMS — Student Management System</b>\n\nTap <b>✅ Yes, This is my child</b> below to connect your Telegram account and start receiving instant daily attendance alerts:`,
                   parse_mode: 'HTML',
                   reply_markup: confirmKeyboard,
                 }),
@@ -2056,7 +2042,7 @@ export async function syncTelegramBotUpdates() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                   chat_id: chatId,
-                  text: `👋 <b>Namaste ${matchedByPhone.full_name}!</b>\n\n❓ <b>Guardian Verification Found:</b>\nWe located your registered mobile number (<code>${phone10}</code>) linked to:\n\n${wards.html}\n\n🏫 <b>SMS — Student Management System</b>\n\nIs this student your child / ward? Tap <b>✅ Yes, This is my child</b> below to link your Telegram account and start receiving instant daily attendance alerts:`,
+                  text: `👋 <b>Namaste ${matchedByPhone.full_name}!</b>\n\n❓ <b>Parent Verification Found:</b>\nWe located your registered mobile number (<code>${phone10}</code>) linked to:\n\n${wards.html}\n\n🏫 <b>SMS — Student Management System</b>\n\nIs this student your child? Tap <b>✅ Yes, This is my child</b> below to link your Telegram account and start receiving instant daily attendance alerts:`,
                   parse_mode: 'HTML',
                   reply_markup: confirmKeyboard,
                 }),
@@ -2092,7 +2078,7 @@ export async function syncTelegramBotUpdates() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                   chat_id: chatId,
-                  text: `👋 <b>Namaste! Welcome to SMS — Student Management System</b>\n\nThis official bot provides real-time daily roll call attendance notices and academic updates to verified guardians.\n\n📲 <b>How to Connect:</b>\n1️⃣ Tap the unique invitation link sent to your registered WhatsApp mobile number, OR\n2️⃣ <b>Simply reply to this message with your 10-digit registered mobile number</b> (e.g. <code>9876543210</code>) and we will locate your child's record automatically!\n\n<i>Need assistance? Please contact the academy administrative desk.</i>`,
+                  text: `👋 <b>Namaste! Welcome to SMS — Student Management System</b>\n\nThis official bot provides real-time daily attendance notices and academic updates to verified parents.\n\n📲 <b>How to Connect:</b>\n1️⃣ Tap the unique invitation link sent to your registered WhatsApp mobile number, OR\n2️⃣ <b>Simply reply to this message with your 10-digit registered mobile number</b> (e.g. <code>9876543210</code>) and we will locate your child's record automatically!\n\n<i>Need assistance? Please contact the academy administrative desk.</i>`,
                   parse_mode: 'HTML',
                 }),
               });

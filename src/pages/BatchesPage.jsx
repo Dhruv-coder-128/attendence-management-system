@@ -114,8 +114,8 @@ export default function BatchesPage({ onRefreshCounts }) {
       setCourses(coursesData || []);
       setBatches(batchesData || []);
     } catch (err) {
-      console.error('Error fetching batches:', err);
-      setError(err.message || 'Failed to load batches.');
+      console.error('Error fetching classes:', err);
+      setError(err.message || 'Failed to load classes.');
     } finally {
       setLoading(false);
     }
@@ -184,11 +184,11 @@ export default function BatchesPage({ onRefreshCounts }) {
     setModalError('');
 
     if (!formData.name.trim()) {
-      setModalError('Batch name is required.');
+      setModalError('Class name is required.');
       return;
     }
     if (!formData.code.trim()) {
-      setModalError('Batch code is required.');
+      setModalError('Class code is required.');
       return;
     }
     setIsSubmitting(true);
@@ -222,6 +222,11 @@ export default function BatchesPage({ onRefreshCounts }) {
         max_capacity: Number(formData.max_capacity) || 60,
       };
 
+      // Teacher phones and reports group classes by code, so two classes must never share one
+      if (batches.some((b) => b.id !== batchToEdit?.id && String(b.code || '').trim().toUpperCase() === payload.code)) {
+        throw new Error(`Class code ${payload.code} is already used by another class. Choose a different code.`);
+      }
+
       if (batchToEdit) {
         // UPDATE
         const { error: updateErr } = await supabase
@@ -231,7 +236,7 @@ export default function BatchesPage({ onRefreshCounts }) {
 
         if (updateErr) throw updateErr;
 
-        showToast(`Batch ${payload.name} updated successfully!`);
+        showToast(`Class ${payload.name} updated successfully!`);
         setBatchToEdit(null);
       } else {
         // INSERT
@@ -241,18 +246,18 @@ export default function BatchesPage({ onRefreshCounts }) {
 
         if (insertErr) throw insertErr;
 
-        showToast(`Batch ${payload.name} created successfully!`);
+        showToast(`Class ${payload.name} created successfully!`);
         setIsCreateModalOpen(false);
       }
 
       await fetchData();
       if (onRefreshCounts) onRefreshCounts();
     } catch (err) {
-      console.error('Save batch error:', err);
+      console.error('Save class error:', err);
       if (err.message?.includes('duplicate key') || err.message?.includes('batches_code_key')) {
-        setModalError('A batch with this code already exists. Please use a unique code.');
+        setModalError('A class with this code already exists. Please use a unique code.');
       } else {
-        setModalError(err.message || 'Failed to save the batch.');
+        setModalError(err.message || 'Failed to save the class.');
       }
     } finally {
       setIsSubmitting(false);
@@ -272,16 +277,16 @@ export default function BatchesPage({ onRefreshCounts }) {
 
       if (deleteErr) throw deleteErr;
 
-      showToast(`Batch ${batchToDelete.name} deleted.`);
+      showToast(`Class ${batchToDelete.name} deleted.`);
       setBatchToDelete(null);
       await fetchData();
       if (onRefreshCounts) onRefreshCounts();
     } catch (err) {
-      console.error('Delete batch error:', err);
+      console.error('Delete class error:', err);
       if (err.message?.includes('foreign key constraint') || err.message?.includes('students_batch_id_fkey')) {
-        alert('Cannot delete this batch because it still contains enrolled students. Reassign or remove students first.');
+        alert('Cannot delete this class because it still contains enrolled students. Reassign or remove students first.');
       } else {
-        alert('Failed to delete batch: ' + err.message);
+        alert('Failed to delete class: ' + err.message);
       }
     } finally {
       setIsSubmitting(false);
@@ -310,7 +315,7 @@ export default function BatchesPage({ onRefreshCounts }) {
         <div>
           <h1 className="page-title">Batches &amp; Cohorts</h1>
           <p className="page-description">
-            Manage academic cohorts, assign courses, and monitor classroom capacities
+            Manage academic classes, assign courses, and monitor classroom capacities
           </p>
         </div>
 
@@ -350,7 +355,7 @@ export default function BatchesPage({ onRefreshCounts }) {
             icon={Plus}
             onClick={handleOpenCreate}
           >
-            Create Batch
+            Create Class
           </Button>
         </div>
       </div>
@@ -455,7 +460,7 @@ export default function BatchesPage({ onRefreshCounts }) {
           <table className="erp-table">
             <thead>
               <tr>
-                <th>Batch Name</th>
+                <th>Class Name</th>
                 <th>Course</th>
                 <th>Schedule</th>
                 <th style={{ width: '150px' }}>Students</th>
@@ -468,7 +473,7 @@ export default function BatchesPage({ onRefreshCounts }) {
                 <tr>
                   <td colSpan={6} style={{ textAlign: 'center', padding: '36px', color: 'var(--text-muted)' }}>
                     <RefreshCw size={22} className="animate-spin" style={{ marginBottom: '8px' }} />
-                    <div>Loading batches...</div>
+                    <div>Loading classes...</div>
                   </td>
                 </tr>
               ) : filteredBatches.length === 0 ? (
@@ -477,17 +482,17 @@ export default function BatchesPage({ onRefreshCounts }) {
                     <Layers size={32} color="var(--gold-dark)" style={{ marginBottom: '10px' }} />
                     <div style={{ fontSize: '15px', fontWeight: 600, color: 'var(--navy-950)' }}>
                       {batches.length === 0
-                        ? 'No Batches Found'
-                        : 'No matching batches found'}
+                        ? 'No Classes Found'
+                        : 'No matching classes found'}
                     </div>
                     <div style={{ fontSize: '12px', marginTop: '4px', maxWidth: '400px', margin: '4px auto 16px' }}>
                       {batches.length === 0
-                        ? 'Your batch list is currently empty. Click below to create your first academic cohort.'
+                        ? 'Your class list is currently empty. Click below to create your first academic class.'
                         : 'Try adjusting your search query or clearing the course filter.'}
                     </div>
                     {batches.length === 0 && (
                       <Button variant="primary" size="sm" icon={Plus} onClick={handleOpenCreate}>
-                        Create Batch
+                        Create Class
                       </Button>
                     )}
                   </td>
@@ -572,7 +577,7 @@ export default function BatchesPage({ onRefreshCounts }) {
                             size="sm"
                             icon={Edit}
                             onClick={() => handleOpenEdit(batch)}
-                            title="Edit Batch"
+                            title="Edit Class"
                           >
                             Edit
                           </Button>
@@ -581,7 +586,7 @@ export default function BatchesPage({ onRefreshCounts }) {
                             size="sm"
                             icon={Trash2}
                             onClick={() => setBatchToDelete(batch)}
-                            title="Delete Batch"
+                            title="Delete Class"
                           >
                             Delete
                           </Button>
@@ -611,7 +616,7 @@ export default function BatchesPage({ onRefreshCounts }) {
           setIsCreateModalOpen(false);
           setBatchToEdit(null);
         }}
-        title={batchToEdit ? 'Edit Batch Cohort' : 'Create New Academic Batch'}
+        title={batchToEdit ? 'Edit Class' : 'Create New Academic Class'}
         subtitle="Class details, timing and room"
         footer={
           <>
@@ -632,7 +637,7 @@ export default function BatchesPage({ onRefreshCounts }) {
               onClick={handleSaveBatch}
               disabled={isSubmitting}
             >
-              {isSubmitting ? 'Saving...' : batchToEdit ? 'Save Changes' : 'Create Batch'}
+              {isSubmitting ? 'Saving...' : batchToEdit ? 'Save Changes' : 'Create Class'}
             </Button>
           </>
         }
@@ -660,7 +665,7 @@ export default function BatchesPage({ onRefreshCounts }) {
 
           <div style={{ display: 'grid', gridTemplateColumns: '130px 100px 1fr', gap: '12px' }}>
             <Input
-              label="Batch Code"
+              label="Class Code"
               value={formData.code}
               onChange={(e) => setFormData({ ...formData, code: e.target.value.toUpperCase() })}
               placeholder="11COM-A"
@@ -673,7 +678,7 @@ export default function BatchesPage({ onRefreshCounts }) {
               options={['A', 'B', 'C', 'D', 'E', 'F']}
             />
             <Input
-              label="Batch Name"
+              label="Class Name"
               value={formData.name}
               onChange={(e) => setFormData({ ...formData, name: e.target.value })}
               placeholder="11th Commerce — Division A"
@@ -686,7 +691,7 @@ export default function BatchesPage({ onRefreshCounts }) {
             value={formData.course_id}
             onChange={(e) => setFormData({ ...formData, course_id: e.target.value })}
             options={[
-              { value: '', label: courses.length ? '— Create automatically from the batch name —' : '— Will be created automatically from the batch name —' },
+              { value: '', label: courses.length ? '— Create automatically from the class name —' : '— Will be created automatically from the class name —' },
               ...courses.map((c) => ({ value: c.id, label: `${c.code} — ${c.name} (${c.level})` })),
             ]}
           />
@@ -709,7 +714,7 @@ export default function BatchesPage({ onRefreshCounts }) {
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
             <Input
-              label="Session Timings"
+              label="Class Timing"
               value={formData.timing}
               onChange={(e) => setFormData({ ...formData, timing: e.target.value })}
               placeholder="07:30 AM – 11:30 AM"
@@ -736,7 +741,7 @@ export default function BatchesPage({ onRefreshCounts }) {
       <Modal
         isOpen={Boolean(batchToDelete)}
         onClose={() => setBatchToDelete(null)}
-        title="Confirm Batch Deletion"
+        title="Confirm Class Deletion"
         subtitle="This cannot be undone"
         footer={
           <>
@@ -754,7 +759,7 @@ export default function BatchesPage({ onRefreshCounts }) {
               onClick={handleConfirmDelete}
               disabled={isSubmitting}
             >
-              {isSubmitting ? 'Deleting...' : 'Delete Batch'}
+              {isSubmitting ? 'Deleting...' : 'Delete Class'}
             </Button>
           </>
         }
@@ -762,7 +767,7 @@ export default function BatchesPage({ onRefreshCounts }) {
         {batchToDelete && (
           <div>
             <div style={{ fontSize: '13px', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
-              Are you sure you want to delete batch <strong>{batchToDelete.name}</strong> (<code>{batchToDelete.code}</code>)?
+              Are you sure you want to delete class <strong>{batchToDelete.name}</strong> (<code>{batchToDelete.code}</code>)?
             </div>
             <div
               style={{
@@ -775,7 +780,7 @@ export default function BatchesPage({ onRefreshCounts }) {
                 color: 'var(--status-absent)',
               }}
             >
-              <strong>Warning:</strong> Deleting a batch requires that no students or attendance records reference it. This action cannot be undone.
+              <strong>Warning:</strong> Deleting a class requires that no students or attendance records reference it. This action cannot be undone.
             </div>
           </div>
         )}
@@ -789,7 +794,7 @@ export default function BatchesPage({ onRefreshCounts }) {
         onImportSuccess={() => {
           fetchData();
           if (onRefreshCounts) onRefreshCounts();
-          showToast('Batches bulk import completed successfully!');
+          showToast('Classes bulk import completed successfully!');
         }}
       />
     </div>

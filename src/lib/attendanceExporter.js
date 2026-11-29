@@ -18,6 +18,9 @@ function formatDateIndian(dateStr) {
 
 import { saveFileWithPicker } from './fileSaveHelper.js';
 
+/** The app's own name is never written as if it were the school's name. */
+const schoolTitle = (name) => (/^SMS\s*[—-]\s*Student Management System/i.test(String(name || '').trim()) ? '' : String(name || '').toUpperCase());
+
 /**
  * Triggers native or browser download of a CSV file using a Blob
  */
@@ -33,272 +36,114 @@ async function saveWorkbook(workbook, filename, xlsxModule) {
   return await saveFileWithPicker(blob, filename);
 }
 
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const SHORT = { Present: 'P', Absent: 'A', Late: 'L', Excused: 'E' };
+
 /**
- * Exports Monthly Batch Attendance Register to Excel (.xlsx)
+ * One month of one class, worked out once and used by the screen, the PDF, Excel and CSV,
+ * so all four always show the same numbers.
+ * Days held = days with any attendance saved for this class, except school holidays.
  */
-export async function exportMonthlyRegisterToExcel({
-  batch,
-  year,
-  monthIndex, // 0-11
-  monthName,
-  daysInMonth,
-  sessionDates = [],
-  students = [],
-  monthlyAttendanceMap = {}, // { [studentId]: { [dateStr]: status } }
-  threshold = 75,
-  academyName = 'SMS — Student Management System',
-}) {
-  const XLSX = await import('xlsx');
+export function buildMonthlyRegister({ year, monthIndex, students = [], monthlyAttendanceMap = {}, sessionDates = [], holidays = [], threshold = 75 }) {
+  const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+  const holidayByDate = Object.fromEntries(holidays.map((h) => [h.date, h.name]));
+  const days = Array.from({ length: daysInMonth }, (_, i) => {
+    const dateKey = `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(i + 1).padStart(2, '0')}`;
+    const weekday = new Date(year, monthIndex, i + 1).getDay();
+    return { day: i + 1, dateKey, weekday: WEEKDAYS[weekday], isSunday: weekday === 0, holiday: holidayByDate[dateKey] || null, held: false };
+  });
+  const heldSet = new Set(sessionDates.filter((d) => !holidayByDate[d]));
+  days.forEach((d) => { d.held = heldSet.has(d.dateKey); });
+  const held = heldSet.size;
 
-  const rows = [];
-
-  // 1. Academy & Batch Title Banner
-  rows.push([academyName.toUpperCase()]);
-  rows.push([`MONTHLY ATTENDANCE REGISTER — ${batch?.name || 'Academic Cohort'} (${batch?.code || 'N/A'})`]);
-  rows.push([
-    `Academic Month: ${monthName} ${year}`,
-    `Shift: ${batch?.shift || 'Morning'}`,
-    `Timing: ${batch?.timing || 'Regular Schedule'}`,
-    `Classroom: ${batch?.classroom || 'Main Study Wing'}`,
-  ]);
-  rows.push([
-    `Generated On: ${new Date().toLocaleString('en-IN')}`,
-    `Minimum Standard Threshold: ${threshold}%`,
-    `Total Enrolled: ${students.length} Students`,
-    `Sessions Held This Month: ${sessionDates.length} Days`,
-  ]);
-  rows.push([]); // Spacer row
-
-  // 2. Build Column Header Row
-  const dateHeaders = [];
-  for (let day = 1; day <= daysInMonth; day++) {
-    const dayStr = String(day).padStart(2, '0');
-    dateHeaders.push(`Day ${dayStr}`);
-  }
-
-  const headerRow = [
-    'Sr.',
-    'Roll No',
-    'Admission No',
-    'Student Name',
-    ...dateHeaders,
-    'Total Sessions Held',
-    'Present (P)',
-    'Late (L)',
-    'Absent (A)',
-    'Excused (E)',
-    'Attendance %',
-    'Eligibility Status',
-  ];
-  rows.push(headerRow);
-
-  // 3. Populate Student Attendance Rows
-  students.forEach((student, index) => {
-    const studentMap = monthlyAttendanceMap[student.id] || {};
-    let presentCount = 0;
-    let lateCount = 0;
-    let absentCount = 0;
-    let excusedCount = 0;
-
-    const dayCells = [];
-    for (let day = 1; day <= daysInMonth; day++) {
-      const dayStr = String(day).padStart(2, '0');
-      const mStr = String(monthIndex + 1).padStart(2, '0');
-      const dateKey = `${year}-${mStr}-${dayStr}`;
-
-      const status = studentMap[dateKey];
-      if (status === 'Present') {
-        presentCount++;
-        dayCells.push('P');
-      } else if (status === 'Late') {
-        lateCount++;
-        dayCells.push('L');
-      } else if (status === 'Absent') {
-        absentCount++;
-        dayCells.push('A');
-      } else if (status === 'Excused') {
-        excusedCount++;
-        dayCells.push('E');
-      } else {
-        // No session or unrecorded
-        dayCells.push(sessionDates.includes(dateKey) ? '—' : '-');
-      }
-    }
-
-    const totalHeld = sessionDates.length;
-    const attended = presentCount + lateCount;
-    const attendancePct = totalHeld > 0 ? Math.round((attended / totalHeld) * 100) : 100;
-    const isDefaulter = totalHeld > 0 && attendancePct < threshold;
-
-    rows.push([
-      index + 1,
-      student.roll_no || '—',
-      student.admission_no,
-      student.full_name,
-      ...dayCells,
-      totalHeld,
-      presentCount,
-      lateCount,
-      absentCount,
-      excusedCount,
-      `${attendancePct}%`,
-      isDefaulter ? `DEFICIENT (<${threshold}%)` : 'REGULAR',
-    ]);
+  const rows = students.map((student) => {
+    const marks = monthlyAttendanceMap[student.id] || {};
+    const count = { Present: 0, Late: 0, Absent: 0, Excused: 0 };
+    const cells = days.map((d) => {
+      if (d.holiday) return 'H';
+      const status = d.held ? marks[d.dateKey] : null;
+      if (status && count[status] !== undefined) count[status]++;
+      return status ? SHORT[status] || '' : d.held ? '-' : '';
+    });
+    const attended = count.Present + count.Late;
+    const pct = held > 0 ? Math.round((attended / held) * 100) : null;
+    return { student, cells, present: count.Present, late: count.Late, absent: count.Absent, excused: count.Excused, attended, pct, low: pct !== null && pct < threshold };
   });
 
-  // 4. Summary Row (Batch Totals per Day)
-  rows.push([]);
-  const summaryPresentRow = ['SUMMARY', '', '', 'Batch Present Count'];
-  for (let day = 1; day <= daysInMonth; day++) {
-    const dayStr = String(day).padStart(2, '0');
-    const mStr = String(monthIndex + 1).padStart(2, '0');
-    const dateKey = `${year}-${mStr}-${dayStr}`;
-
-    if (!sessionDates.includes(dateKey)) {
-      summaryPresentRow.push('-');
-    } else {
-      let count = 0;
-      students.forEach((s) => {
-        const st = (monthlyAttendanceMap[s.id] || {})[dateKey];
-        if (st === 'Present' || st === 'Late') count++;
-      });
-      summaryPresentRow.push(count);
-    }
-  }
-  summaryPresentRow.push('', '', '', '', '', '', '');
-  rows.push(summaryPresentRow);
-
-  // 5. Convert Array of Arrays to Sheet
-  const worksheet = XLSX.utils.aoa_to_sheet(rows);
-
-  // Intelligent Column Widths
-  const colWidths = [
-    { wch: 6 },  // Sr.
-    { wch: 10 }, // Roll No
-    { wch: 16 }, // Admission No
-    { wch: 28 }, // Student Name
-  ];
-
-  // Add width 5 for each day column
-  for (let i = 0; i < daysInMonth; i++) {
-    colWidths.push({ wch: 7 });
-  }
-
-  // Summary columns
-  colWidths.push({ wch: 16 }); // Total Sessions
-  colWidths.push({ wch: 12 }); // Present
-  colWidths.push({ wch: 10 }); // Late
-  colWidths.push({ wch: 12 }); // Absent
-  colWidths.push({ wch: 12 }); // Excused
-  colWidths.push({ wch: 14 }); // Attendance %
-  colWidths.push({ wch: 20 }); // Status
-
-  worksheet['!cols'] = colWidths;
-
-  const workbook = XLSX.utils.book_new();
-  const sheetTitle = `${batch?.code || 'Batch'}_${monthName}`.substring(0, 31);
-  XLSX.utils.book_append_sheet(workbook, worksheet, sheetTitle);
-
-  const cleanBatch = (batch?.code || 'Batch').replace(/[^a-zA-Z0-9-_]/g, '_');
-  const filename = `Attendance_Monthly_${cleanBatch}_${monthName}_${year}.xlsx`;
-  await saveWorkbook(workbook, filename, XLSX);
+  const presentPerDay = days.map((d, i) => (d.held ? rows.filter((r) => r.cells[i] === 'P' || r.cells[i] === 'L').length : ''));
+  return { days, held, rows, presentPerDay, holidaysInMonth: days.filter((d) => d.holiday) };
 }
 
+const registerFileName = (batch, monthName, year, ext) =>
+  `Attendance_${(batch?.name || batch?.code || 'Class').replace(/[^a-zA-Z0-9-_]+/g, '_')}_${monthName}_${year}.${ext}`;
+
+const resultText = (r, threshold) => (r.pct === null ? '' : r.low ? `Below ${threshold}%` : 'OK');
+
 /**
- * Exports Monthly Batch Attendance Register to CSV
+ * Monthly register as an Excel file: real dates as column headings (1 to 31 with the weekday under it),
+ * H on holidays, one row per student and the totals at the end.
  */
-export function exportMonthlyRegisterToCSV({
-  batch,
-  year,
-  monthIndex,
-  monthName,
-  daysInMonth,
-  sessionDates = [],
-  students = [],
-  monthlyAttendanceMap = {},
-  threshold = 75,
-}) {
-  const lines = [];
+export async function exportMonthlyRegisterToExcel({ batch, year, monthIndex, monthName, students, monthlyAttendanceMap, sessionDates, holidays = [], threshold = 75, academyName = '' }) {
+  const XLSX = await import('xlsx');
+  const reg = buildMonthlyRegister({ year, monthIndex, students, monthlyAttendanceMap, sessionDates, holidays, threshold });
+  const lead = ['Sr.', 'Roll No', 'Admission No', 'Student Name'];
+  const tail = ['Days Held', 'Present', 'Late', 'Absent', 'Attendance %', 'Result'];
+  const width = lead.length + reg.days.length + tail.length;
+  const pad = (row) => [...row, ...Array(Math.max(0, width - row.length)).fill('')];
+  const details = [batch?.timing && `Timing: ${batch.timing}`, batch?.classroom && `Room: ${batch.classroom}`, `Students: ${students.length}`, `Days held: ${reg.held}`, `Minimum attendance: ${threshold}%`];
 
-  // Header line
-  const dateCols = [];
-  for (let day = 1; day <= daysInMonth; day++) {
-    dateCols.push(`Day ${String(day).padStart(2, '0')}`);
-  }
+  const aoa = [
+    pad([schoolTitle(academyName)]),
+    pad([`Monthly Attendance Register: ${batch?.name || ''}${batch?.code ? ` (${batch.code})` : ''}, ${monthName} ${year}`]),
+    pad([details.filter(Boolean).join('    ')]),
+    pad([]),
+    pad([...lead, ...reg.days.map((d) => d.day), ...tail]),
+    pad(['', '', '', '', ...reg.days.map((d) => d.weekday.slice(0, 2))]),
+    ...reg.rows.map((r, i) =>
+      pad([i + 1, r.student.roll_no ?? '', r.student.admission_no || '', r.student.full_name || '', ...r.cells, reg.held, r.present, r.late, r.absent, r.pct === null ? '' : `${r.pct}%`, resultText(r, threshold)])
+    ),
+    pad([]),
+    pad(['', '', '', 'Present that day', ...reg.presentPerDay]),
+    pad([]),
+    pad(['P = Present    L = Late    A = Absent    E = Excused    H = Holiday    - = not marked    empty = no class that day']),
+    ...reg.holidaysInMonth.map((d) => pad([`Holiday: ${d.day} ${monthName} (${d.weekday}): ${d.holiday}`])),
+  ];
 
-  lines.push([
-    'Sr No',
-    'Roll No',
-    'Admission No',
-    'Student Name',
-    ...dateCols,
-    'Total Sessions Held',
-    'Present',
-    'Late',
-    'Absent',
-    'Excused',
-    'Attendance Pct',
-    'Status',
-  ].join(','));
+  const sheet = XLSX.utils.aoa_to_sheet(aoa);
+  const lastCol = width - 1;
+  const full = (r) => ({ s: { r, c: 0 }, e: { r, c: lastCol } });
+  const notesFrom = 6 + reg.rows.length + 3;
+  const tailStart = lead.length + reg.days.length;
+  sheet['!merges'] = [
+    full(0), full(1), full(2),
+    // titles left and right of the dates span both heading rows
+    ...[0, 1, 2, 3].map((c) => ({ s: { r: 4, c }, e: { r: 5, c } })),
+    ...tail.map((_, k) => ({ s: { r: 4, c: tailStart + k }, e: { r: 5, c: tailStart + k } })),
+    ...Array.from({ length: 1 + reg.holidaysInMonth.length }, (_, k) => full(notesFrom + k)),
+  ];
+  sheet['!cols'] = [
+    { wch: 5 }, { wch: 8 }, { wch: 14 },
+    { wch: Math.min(32, Math.max(16, ...students.map((s) => String(s.full_name || '').length + 2))) },
+    ...reg.days.map(() => ({ wch: 4 })),
+    { wch: 10 }, { wch: 8 }, { wch: 6 }, { wch: 8 }, { wch: 12 }, { wch: 12 },
+  ];
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, sheet, `${monthName} ${year}`.slice(0, 31));
+  await saveWorkbook(workbook, registerFileName(batch, monthName, year, 'xlsx'), XLSX);
+}
 
-  // Rows
-  students.forEach((student, index) => {
-    const studentMap = monthlyAttendanceMap[student.id] || {};
-    let presentCount = 0;
-    let lateCount = 0;
-    let absentCount = 0;
-    let excusedCount = 0;
-
-    const dayCells = [];
-    for (let day = 1; day <= daysInMonth; day++) {
-      const dayStr = String(day).padStart(2, '0');
-      const mStr = String(monthIndex + 1).padStart(2, '0');
-      const dateKey = `${year}-${mStr}-${dayStr}`;
-
-      const status = studentMap[dateKey];
-      if (status === 'Present') {
-        presentCount++;
-        dayCells.push('P');
-      } else if (status === 'Late') {
-        lateCount++;
-        dayCells.push('L');
-      } else if (status === 'Absent') {
-        absentCount++;
-        dayCells.push('A');
-      } else if (status === 'Excused') {
-        excusedCount++;
-        dayCells.push('E');
-      } else {
-        dayCells.push(sessionDates.includes(dateKey) ? '—' : '-');
-      }
-    }
-
-    const totalHeld = sessionDates.length;
-    const attended = presentCount + lateCount;
-    const attendancePct = totalHeld > 0 ? Math.round((attended / totalHeld) * 100) : 100;
-    const isDefaulter = totalHeld > 0 && attendancePct < threshold;
-
-    const escapeCSV = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
-
-    lines.push([
-      index + 1,
-      escapeCSV(student.roll_no || ''),
-      escapeCSV(student.admission_no),
-      escapeCSV(student.full_name),
-      ...dayCells,
-      totalHeld,
-      presentCount,
-      lateCount,
-      absentCount,
-      excusedCount,
-      `"${attendancePct}%"`,
-      isDefaulter ? '"DEFICIENT"' : '"REGULAR"',
-    ].join(','));
-  });
-
-  const cleanBatch = (batch?.code || 'Batch').replace(/[^a-zA-Z0-9-_]/g, '_');
-  const filename = `Attendance_Monthly_${cleanBatch}_${monthName}_${year}.csv`;
-  downloadCSV(lines.join('\n'), filename);
+/** Same register as CSV (opens in Excel; Gujarati names stay readable). */
+export function exportMonthlyRegisterToCSV({ batch, year, monthIndex, monthName, students, monthlyAttendanceMap, sessionDates, holidays = [], threshold = 75 }) {
+  const reg = buildMonthlyRegister({ year, monthIndex, students, monthlyAttendanceMap, sessionDates, holidays, threshold });
+  const cell = (v) => {
+    const t = String(v ?? '');
+    return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+  };
+  const lines = [
+    ['Sr.', 'Roll No', 'Admission No', 'Student Name', ...reg.days.map((d) => `${d.day} ${d.weekday}`), 'Days Held', 'Present', 'Late', 'Absent', 'Attendance %', 'Result'],
+    ...reg.rows.map((r, i) => [i + 1, r.student.roll_no ?? '', r.student.admission_no || '', r.student.full_name || '', ...r.cells, reg.held, r.present, r.late, r.absent, r.pct === null ? '' : `${r.pct}%`, resultText(r, threshold)]),
+  ];
+  return downloadCSV('﻿' + lines.map((l) => l.map(cell).join(',')).join('\n'), registerFileName(batch, monthName, year, 'csv'));
 }
 
 /**
@@ -314,8 +159,8 @@ export async function exportDailyRegisterToExcel({
   const XLSX = await import('xlsx');
 
   const rows = [];
-  rows.push([academyName.toUpperCase()]);
-  rows.push([`DAILY ROLL CALL REGISTER — ${batch?.name || 'Cohort'} (${batch?.code || 'N/A'})`]);
+  rows.push([schoolTitle(academyName)]);
+  rows.push([`DAILY ATTENDANCE — ${batch?.name || 'Class'} (${batch?.code || 'N/A'})`]);
   rows.push([
     `Roll Call Date: ${formatDateIndian(date)}`,
     `Shift: ${batch?.shift || 'Morning'}`,
@@ -410,7 +255,7 @@ export async function exportDailyRegisterToExcel({
  */
 export async function exportTableToExcel({ schoolName, title, meta = '', columns, rows, filename, sheetName = 'Report' }) {
   const XLSX = await import('xlsx');
-  const sheet = XLSX.utils.aoa_to_sheet([[String(schoolName || '').toUpperCase()], [title], [meta], [], columns, ...rows]);
+  const sheet = XLSX.utils.aoa_to_sheet([[schoolTitle(schoolName)], [title], [meta], [], columns, ...rows]);
   sheet['!cols'] = columns.map((c, i) => ({
     wch: Math.min(40, Math.max(String(c).length, ...rows.map((r) => String(r[i] ?? '').length)) + 2),
   }));

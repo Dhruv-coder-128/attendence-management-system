@@ -84,7 +84,7 @@ export default function TrialExpiredLockout({ onReactivated, licenseStatus }) {
             }}
           >
             {isClonedOrMismatch
-              ? 'Unauthorized Workstation Copy Detected'
+              ? 'This licence belongs to a different computer'
               : (isSuspendedOrRevoked ? 'Access Suspended by Developer' : 'Licence Expired — Contact Developer')}
           </h2>
           <span style={{ fontSize: '13px', color: '#fecaca', letterSpacing: '0.3px' }}>

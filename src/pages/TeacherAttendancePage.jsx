@@ -365,6 +365,20 @@ export default function TeacherAttendancePage() {
   const [toast, setToast] = useState(null); // { id, message, type: 'success' | 'warning' | 'error' | 'info' }
   const toastTimerRef = useRef(null);
 
+  // School holidays come from the PC (remembered for when the phone is offline); no attendance on those days
+  const hubHolidays = connectionStatus.data?.holidays;
+  useEffect(() => {
+    if (Array.isArray(hubHolidays)) localStorage.setItem('sms_teacher_holidays', JSON.stringify(hubHolidays));
+  }, [hubHolidays]);
+  const findHoliday = (date) => {
+    let list = hubHolidays;
+    if (!Array.isArray(list)) {
+      try { list = JSON.parse(localStorage.getItem('sms_teacher_holidays') || '[]'); } catch { list = []; }
+    }
+    return (Array.isArray(list) ? list : []).find((h) => h && h.date === date) || null;
+  };
+  const holidayToday = findHoliday(selectedDate);
+
   const showToast = useCallback((msg, type = 'success') => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     setToast({ id: Date.now(), message: String(msg), type });
@@ -643,7 +657,12 @@ export default function TeacherAttendancePage() {
             else {
               misses = 0;
               // keep the "licence paused" notice fresh without redrawing the screen every 5 s
-              if (Boolean(r.data?.is_locked) !== Boolean(live.current.connectionStatus.data?.is_locked)) setConnectionStatus(r);
+              const old = live.current.connectionStatus.data;
+              if (
+                Boolean(r.data?.is_locked) !== Boolean(old?.is_locked) ||
+                JSON.stringify(r.data?.holidays || []) !== JSON.stringify(old?.holidays || []) ||
+                (r.data?.schoolName || '') !== (old?.schoolName || '')
+              ) setConnectionStatus(r);
             }
             return;
           }
@@ -732,6 +751,10 @@ export default function TeacherAttendancePage() {
   // 3. Load Students when batch is opened & load existing attendance from PC
   const openSeqRef = useRef(0);
   const openBatchRollCall = async (batchId, standardName = null) => {
+    if (holidayToday) {
+      showToast(`Holiday (${holidayToday.name}): no attendance on this day.`, 'warning');
+      return;
+    }
     const seq = ++openSeqRef.current;
     setSelectedBatchId(batchId);
     if (standardName) setSelectedStandard(standardName);
@@ -1032,6 +1055,10 @@ export default function TeacherAttendancePage() {
   // Submit attendance ("DONE" Action)
   const handleSubmit = async () => {
     if (!selectedBatchId || students.length === 0) return;
+    if (holidayToday) {
+      showToast(`Holiday (${holidayToday.name}): attendance cannot be saved for this day.`, 'error');
+      return;
+    }
 
     setIsSubmitting(true);
     const records = students.map((s) => ({
@@ -1374,6 +1401,13 @@ export default function TeacherAttendancePage() {
     : connectionStatus.state === 'wifi_disconnected'
     ? 'Wi-Fi is off'
     : 'School PC not found · tap to connect';
+  // The institute's own name, as sent by the School PC (remembered for when the phone is offline)
+  const hubSchoolName = connectionStatus.data?.schoolName || '';
+  useEffect(() => {
+    if (hubSchoolName) localStorage.setItem('sms_teacher_school_name', hubSchoolName);
+  }, [hubSchoolName]);
+  const schoolName =
+    hubSchoolName || localStorage.getItem('sms_teacher_school_name') || academySettings.academy_name || 'Student Management System';
   const hubLocked = Boolean(connectionStatus.ok && (connectionStatus.data?.is_locked || connectionStatus.data?.isLocked));
   const needsConnect = !connectionStatus.ok && !connWaiting;
   const hasClasses = uniqueBatches.length > 0;
@@ -1412,7 +1446,7 @@ export default function TeacherAttendancePage() {
             <div className="tm-top-row">
               <img className="tm-logo" src={academySettings.logo_url || '/logo.svg'} alt="" />
               <div className="tm-brand">
-                <div className="tm-brand-name">{academySettings.academy_name || 'Student Management System'}</div>
+                <div className="tm-brand-name">{schoolName}</div>
                 <button type="button" className={`tm-conn ${connState}`} onClick={() => setShowSettingsModal(true)}>
                   <i />
                   <span>{connText}</span>
@@ -1445,8 +1479,8 @@ export default function TeacherAttendancePage() {
             <div className="tm-top-row">
               <button type="button" className="tm-iconbtn" onClick={goBack} aria-label="Back"><ArrowLeft size={22} /></button>
               <div className="tm-title">
-                <h1>{activeBatch.name || activeBatch.code || 'Roll call'}</h1>
-                <p>{[activeBatch.code, activeBatch.classroom, activeBatch.timing].filter(Boolean).join(' · ') || 'Take roll call'}</p>
+                <h1>{activeBatch.name || activeBatch.code || 'Attendance'}</h1>
+                <p>{[activeBatch.code, activeBatch.classroom, activeBatch.timing].filter(Boolean).join(' · ') || 'Take attendance'}</p>
               </div>
               <span className={`tm-dot ${connState}`} role="img" aria-label={connText} title={connText} />
               <span className={`tm-ratio${totalCount > 0 && pendingCount === 0 ? ' full' : ''}`}>{markedCount}/{totalCount}</span>
@@ -1466,7 +1500,7 @@ export default function TeacherAttendancePage() {
           {hubLocked && (
             <div className="tm-banner bad">
               <Lock size={20} />
-              <span>The school's licence is paused, so roll call cannot be saved right now. Please tell the school office.</span>
+              <span>The school's licence is paused, so attendance cannot be saved right now. Please tell the school office.</span>
             </div>
           )}
 
@@ -1572,6 +1606,9 @@ export default function TeacherAttendancePage() {
                   <div className="tm-stat"><b>{schoolTotalStudents}</b><span>Enrolled</span></div>
                 </div>
               </div>
+              {holidayToday && (
+                <div className="tm-holiday">Holiday: {holidayToday.name}. No attendance on this day.</div>
+              )}
               {!isToday && (
                 <div className="tm-today-reset"><button type="button" onClick={() => pickDate(todayLocal())}>Back to today</button></div>
               )}
@@ -1658,7 +1695,7 @@ export default function TeacherAttendancePage() {
         <main key="divisions" className="tm-main tm-wrap tm-screen">
           <div className="tm-sec">
             <h2>Choose a division</h2>
-            <span>Tap to take roll call</span>
+            <span>Tap to take attendance</span>
           </div>
           <div className="tm-list">
             {activeStandardGroup.sections.map((batch) => {
@@ -1845,7 +1882,7 @@ export default function TeacherAttendancePage() {
             {savedSummary.syncedToPc === false ? <Clock size={36} /> : <Check size={38} strokeWidth={3} />}
           </div>
           <h3 style={{ fontSize: 21, fontWeight: 800, letterSpacing: '-.02em' }}>
-            {savedSummary.syncedToPc === false ? 'Saved on this phone' : 'Roll call saved'}
+            {savedSummary.syncedToPc === false ? 'Saved on this phone' : 'Attendance saved'}
           </h3>
           <p className="lead">
             {savedSummary.batchName} · {fmtDay(savedSummary.date)}

@@ -171,7 +171,7 @@ export default function SetupWizard({ onNavigate }) {
 
           {step === 2 && (
             <div>
-              <label style={label}>Your classes / batches — one per line</label>
+              <label style={label}>Your classes / classes — one per line</label>
               <textarea
                 style={{ ...field, minHeight: '150px', fontFamily: 'inherit' }}
                 value={classText}
@@ -179,7 +179,7 @@ export default function SetupWizard({ onNavigate }) {
                 placeholder={'Class 8 A\nClass 8 B\n11th Commerce\n12th Science A'}
               />
               <div style={{ fontSize: '12px', color: '#64748b', marginTop: '6px' }}>
-                {classes.length ? `${classes.length} class${classes.length > 1 ? 'es' : ''} will be created: ${classes.slice(0, 6).join(', ')}${classes.length > 6 ? '…' : ''}` : 'You can skip this and add classes later from the Batches page.'}
+                {classes.length ? `${classes.length} class${classes.length > 1 ? 'es' : ''} will be created: ${classes.slice(0, 6).join(', ')}${classes.length > 6 ? '…' : ''}` : 'You can skip this and add classes later from the Classes page.'}
               </div>
             </div>
           )}
@@ -204,7 +204,7 @@ export default function SetupWizard({ onNavigate }) {
               <p style={{ marginTop: 0 }}><strong>You're ready.</strong></p>
               <ul style={{ paddingLeft: '18px', margin: '8px 0' }}>
                 <li>School details saved{form.logo_url ? ' with your logo' : ''}.</li>
-                <li>{created.length ? `${created.length} class${created.length > 1 ? 'es' : ''} created.` : 'No classes created yet — add them on the Batches page.'}</li>
+                <li>{created.length ? `${created.length} class${created.length > 1 ? 'es' : ''} created.` : 'No classes created yet — add them on the Classes page.'}</li>
                 <li>Teacher phones: install the app, then open <strong>Attendance → Teacher App Connect</strong> and scan the code.</li>
                 <li>Parent messages: connect your Telegram bot in <strong>Settings</strong>.</li>
               </ul>

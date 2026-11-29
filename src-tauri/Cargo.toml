@@ -27,6 +27,11 @@ tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
 
+# PDF without the browser's date/title header (WebView2 print-to-PDF)
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows = "0.62"
+
 [profile.release]
 opt-level = 3
 lto = true

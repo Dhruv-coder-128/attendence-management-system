@@ -31,6 +31,8 @@ import Badge from '../components/common/Badge';
 import Modal from '../components/common/Modal';
 import Input from '../components/common/Input';
 import MonthlyAttendanceRegister from '../components/attendance/MonthlyAttendanceRegister';
+import { holidayOn, formatDay, HOLIDAYS_EVENT } from '../lib/holidays';
+import { useCan } from '../lib/permissions';
 import Pagination from '../components/common/Pagination';
 import TeacherAppConnectModal from '../components/attendance/TeacherAppConnectModal';
 import { exportDailyRegisterToExcel } from '../lib/attendanceExporter';
@@ -52,12 +54,61 @@ import { todayLocal } from '../lib/dateUtils';
 export default function AttendancePage({ onRefreshCounts }) {
   const [batches, setBatches] = useState([]);
   const [selectedBatchId, setSelectedBatchId] = useState('');
+  const can = useCan();
   const [selectedDate, setSelectedDate] = useState(todayLocal());
+  const [holidayTick, setHolidayTick] = useState(0);
+  useEffect(() => {
+    const bump = () => setHolidayTick((n) => n + 1);
+    window.addEventListener(HOLIDAYS_EVENT, bump);
+    return () => window.removeEventListener(HOLIDAYS_EVENT, bump);
+  }, []);
+  const holiday = useMemo(() => holidayOn(selectedDate), [selectedDate, holidayTick]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Attendance can only be changed by people allowed to, and never on a holiday
+  const markBlocked = () => {
+    if (holiday) {
+      alert(`${formatDay(selectedDate)} is a holiday (${holiday.name}). Attendance cannot be taken on a holiday.
+
+To change this, open Monthly Register and click the date.`);
+      return true;
+    }
+    if (!can('mark_attendance')) {
+      alert('You can see attendance but not change it. Ask the owner for "Take attendance" permission.');
+      return true;
+    }
+    return false;
+  };
 
   // Pagination State
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 20;
   const [studentSearch, setStudentSearch] = useState('');
+  // Search looks through every class, so it keeps its own list of all students and their marks for the date
+  const searching = studentSearch.trim() !== '';
+  const [everyone, setEveryone] = useState({ students: [], map: {}, date: '' });
+  const [everyoneTick, setEveryoneTick] = useState(0);
+  useEffect(() => {
+    if (!searching || !isSupabaseConfigured || !supabase) return undefined;
+    let active = true;
+    (async () => {
+      const [{ data: all, error: studentsErr }, { data: marks }] = await Promise.all([
+        supabase
+          .from('students')
+          .select('id, admission_no, full_name, roll_no, status, batch_id, parent_students ( id, relationship, is_primary_contact, can_receive_alerts, parents:parent_id ( id, full_name, phone, email, telegram_chat_id, is_verified ) )'),
+        supabase.from('attendance').select('*').eq('date', selectedDate),
+      ]);
+      if (!active) return;
+      if (studentsErr) console.warn('Could not search all classes:', studentsErr.message);
+      const classOf = new Map((all || []).map((x) => [x.id, x.batch_id]));
+      const map = {};
+      (marks || []).forEach((m) => {
+        if (classOf.get(m.student_id) !== m.batch_id) return; // only the mark in the student's present class
+        const old = map[m.student_id];
+        if (!old || new Date(m.updated_at || m.created_at || 0) >= new Date(old.updated_at || old.created_at || 0)) map[m.student_id] = m;
+      });
+      setEveryone({ students: all || [], map, date: selectedDate });
+    })();
+    return () => { active = false; };
+  }, [searching, selectedDate, everyoneTick]);
 
   // Students in selected batch & Attendance records
   const [students, setStudents] = useState([]);
@@ -102,10 +153,10 @@ export default function AttendancePage({ onRefreshCounts }) {
         students,
         attendanceMap,
       });
-      showToast('Daily roll call register exported to Excel successfully!');
+      showToast('Daily attendance saved as an Excel file.');
     } catch (err) {
       console.error('Daily export error:', err);
-      alert('Failed to export daily roll call: ' + err.message);
+      alert('Could not make the Excel file: ' + err.message);
     } finally {
       setIsExportingDaily(false);
     }
@@ -143,7 +194,7 @@ export default function AttendancePage({ onRefreshCounts }) {
         setLoading(false);
       }
     } catch (err) {
-      console.error('Error fetching batches for attendance:', err);
+      console.error('Error fetching classes for attendance:', err);
       setBatches([]);
       setSelectedBatchId('');
       setLoading(false);
@@ -313,6 +364,7 @@ export default function AttendancePage({ onRefreshCounts }) {
           if (dbMutationTimerRef.current) clearTimeout(dbMutationTimerRef.current);
           dbMutationTimerRef.current = setTimeout(() => {
             fetchBatchAttendance(true);
+            setEveryoneTick((n) => n + 1);
           }, 400);
         }
       }
@@ -443,17 +495,30 @@ export default function AttendancePage({ onRefreshCounts }) {
 
   // 3. Mark Single Student Attendance (Upsert in Supabase & Hub)
   const handleMarkStatus = async (studentId, status) => {
+    if (markBlocked()) return;
     setSavingId(studentId);
     lastUserActionTimestampRef.current.set(studentId, Date.now());
 
-    const targetStudent = students.find((s) => s.id === studentId);
+    const inClass = students.find((s) => s.id === studentId);
+    const targetStudent = inClass || everyone.students.find((s) => s.id === studentId);
+    const batchId = inClass ? selectedBatchId : targetStudent?.batch_id;
+    if (!batchId) {
+      alert('This student is not in any class yet. Add them to a class on the Students page first.');
+      setSavingId(null);
+      return;
+    }
     const admissionNo = targetStudent?.admission_no || studentId;
+    // Show the mark at once, in the class list and in the search results
+    const showMark = (rec) => {
+      if (inClass) setAttendanceMap((prev) => ({ ...prev, [studentId]: rec, ...(admissionNo ? { [admissionNo]: rec } : {}) }));
+      setEveryone((prev) => ({ ...prev, map: { ...prev.map, [studentId]: rec } }));
+    };
     if (admissionNo) {
       lastUserActionTimestampRef.current.set(admissionNo, Date.now());
     }
 
     // Optimistic UI update
-    const previous = attendanceMap[studentId];
+    const previous = inClass ? attendanceMap[studentId] : everyone.map[studentId];
     const nowTime = new Date().toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit' });
     const nowIso = new Date().toISOString();
     const optimistic = {
@@ -462,25 +527,21 @@ export default function AttendancePage({ onRefreshCounts }) {
       admission_no: admissionNo,
       full_name: targetStudent?.full_name || previous?.full_name || '',
       roll_no: targetStudent?.roll_no || previous?.roll_no || null,
-      batch_id: selectedBatchId,
+      batch_id: batchId,
       date: selectedDate,
       session_name: 'Regular',
       status,
       time_in: status === 'Present' || status === 'Late' ? nowTime : null,
       updated_at: nowIso,
     };
-    setAttendanceMap((prev) => ({
-      ...prev,
-      [studentId]: optimistic,
-      ...(admissionNo ? { [admissionNo]: optimistic } : {}),
-    }));
+    showMark(optimistic);
 
     try {
       const payload = {
         ...(previous?.id ? { id: previous.id } : {}),
         student_id: studentId,
         admission_no: admissionNo,
-        batch_id: selectedBatchId,
+        batch_id: batchId,
         date: selectedDate,
         session_name: 'Regular',
         status,
@@ -496,23 +557,19 @@ export default function AttendancePage({ onRefreshCounts }) {
 
       if (upsertErr) throw upsertErr;
 
-      setAttendanceMap((prev) => ({
-        ...prev,
-        [studentId]: data || optimistic,
-        ...(admissionNo ? { [admissionNo]: data || optimistic } : {}),
-      }));
+      showMark(data || optimistic);
       if (onRefreshCounts) onRefreshCounts();
 
       // Broadcast full record to local Wi-Fi hub so mobile app syncs immediately
       try {
         const hubBase = getHubBaseUrl();
-        const currentBatch = batches.find((b) => b.id === selectedBatchId || b.code === selectedBatchId);
+        const currentBatch = batches.find((b) => b.id === batchId || b.code === batchId);
         fetch(`${hubBase}/api/local-hub?action=attendance`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            batch_id: selectedBatchId,
-            batch_code: currentBatch?.code || selectedBatchId,
+            batch_id: batchId,
+            batch_code: currentBatch?.code || batchId,
             batch_name: currentBatch?.name || '',
             date: selectedDate,
             records: [{
@@ -531,7 +588,7 @@ export default function AttendancePage({ onRefreshCounts }) {
       console.error('Failed to mark attendance:', err);
       alert('Error updating attendance: ' + err.message);
       // Revert to previous
-      setAttendanceMap((prev) => ({ ...prev, [studentId]: previous }));
+      showMark(previous);
     } finally {
       setSavingId(null);
     }
@@ -539,7 +596,7 @@ export default function AttendancePage({ onRefreshCounts }) {
 
   // 4. Mark All Present (Batch Upsert in Supabase)
   const handleMarkAllPresent = async () => {
-    if (students.length === 0) return;
+    if (students.length === 0 || markBlocked()) return;
     setLoading(true);
 
     const nowTime = new Date().toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit' });
@@ -552,7 +609,7 @@ export default function AttendancePage({ onRefreshCounts }) {
         session_name: 'Regular',
         status: 'Present',
         time_in: nowTime,
-        remarks: 'Bulk roll call marked Present',
+        remarks: 'Bulk attendance marked Present',
       }));
 
       const { data, error: batchErr } = await supabase
@@ -593,7 +650,7 @@ export default function AttendancePage({ onRefreshCounts }) {
 
   // 4b. Mark All Absent (Batch Upsert in Supabase)
   const handleMarkAllAbsent = async () => {
-    if (students.length === 0) return;
+    if (students.length === 0 || markBlocked()) return;
     setLoading(true);
 
     const nowTime = new Date().toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit' });
@@ -608,7 +665,7 @@ export default function AttendancePage({ onRefreshCounts }) {
         session_name: 'Regular',
         status: 'Absent',
         time_in: nowTime,
-        remarks: 'Bulk roll call marked Absent',
+        remarks: 'Bulk attendance marked Absent',
       }));
 
       const { data, error: batchErr } = await supabase
@@ -656,13 +713,17 @@ export default function AttendancePage({ onRefreshCounts }) {
     setIsTelegramModalOpen(true);
   };
 
+  const recordOf = (student) =>
+    attendanceMap[student.id] || (student.admission_no ? attendanceMap[student.admission_no] : null) || everyone.map[student.id];
+  const classNameOf = (student) => batches.find((b) => b.id === (student.batch_id || selectedBatchId))?.name || '';
+
   const handleLinkParentTelegram = async (e) => {
     e.preventDefault();
     if (!activeTestStudent) return;
     const parent = activeTestStudent.parent_students?.[0]?.parents;
 
     if (!parent) {
-      alert('No guardian is currently linked to this student ward. Please add or link a guardian in Parent Directory first.');
+      alert('No parent is currently linked to this student. Please add or link a parent in Parent Directory first.');
       return;
     }
 
@@ -674,8 +735,9 @@ export default function AttendancePage({ onRefreshCounts }) {
     setIsLinkingTelegram(true);
     try {
       await linkParentTelegramAccount(parent.id, testChatIdInput.trim());
-      showToast(`Guardian Telegram Chat ID linked and verified!`);
+      showToast(`Parent Telegram Chat ID linked and verified!`);
       await fetchBatchAttendance();
+      setEveryoneTick((n) => n + 1);
 
       // Update active student in modal
       setActiveTestStudent((prev) => {
@@ -696,7 +758,7 @@ export default function AttendancePage({ onRefreshCounts }) {
   const handleDispatchTelegramTest = async () => {
     if (!activeTestStudent) return;
     const parent = activeTestStudent.parent_students?.[0]?.parents;
-    const record = attendanceMap[activeTestStudent.id];
+    const record = recordOf(activeTestStudent);
     const currentStatus = record?.status || 'Absent';
 
     setTelegramDispatchStatus({ sending: true });
@@ -705,14 +767,14 @@ export default function AttendancePage({ onRefreshCounts }) {
       student: activeTestStudent,
       status: currentStatus,
       date: selectedDate,
-      batchName: activeBatch?.name,
+      batchName: classNameOf(activeTestStudent),
       parent,
     });
 
     if (result.success) {
       setTelegramDispatchStatus({
         success: true,
-        message: `Official alert successfully dispatched to verified Chat ID: ${result.chatId}!`,
+        message: `Official alert successfully sent to verified Chat ID: ${result.chatId}!`,
       });
 
       // Update record in public.attendance
@@ -752,7 +814,7 @@ export default function AttendancePage({ onRefreshCounts }) {
   // Bulk Attendance Notification Dispatcher (Server-Side Resolution)
   const handleSendAttendanceNotifications = async (isRetry = false) => {
     if (!selectedBatchId || !selectedDate) {
-      alert('Please select an academic cohort and roll call date.');
+      alert('Please choose a class and a date.');
       return;
     }
 
@@ -775,7 +837,7 @@ export default function AttendancePage({ onRefreshCounts }) {
         });
 
         showToast(
-          `Alerts processed: ${result.summary.sent} dispatched, ${result.summary.alreadyNotified} already notified, ${result.summary.failed} failed.`
+          `Alerts processed: ${result.summary.sent} sent, ${result.summary.alreadyNotified} already notified, ${result.summary.failed} failed.`
         );
 
         // Re-fetch attendance records so UI reflects latest telegram_notified flags
@@ -784,12 +846,12 @@ export default function AttendancePage({ onRefreshCounts }) {
       } else {
         setBulkNotifyResults({
           ok: false,
-          error: result.error || 'Server rejected attendance alert dispatch.',
+          error: result.error || 'Server rejected attendance alert send.',
           summary: result.summary,
         });
       }
     } catch (err) {
-      console.error('Batch notify error:', err);
+      console.error('Class notify error:', err);
       setBulkNotifyResults({
         ok: false,
         error: err.message || 'Network error executing notification dispatcher.',
@@ -810,13 +872,16 @@ export default function AttendancePage({ onRefreshCounts }) {
   const attendanceRate = totalCount > 0 ? Math.round(((presentCount + lateCount) / totalCount) * 100) : 0;
 
   // 20-Row Pagination Calculation
-  // Search by name, roll no or admission no (applied before paging).
+  // Without a search: the chosen class. With a search: matching students of every class (applied before paging).
   const filteredStudents = useMemo(() => {
     const q = studentSearch.trim().toLowerCase();
     if (!q) return students;
-    return students.filter((s) =>
-      [s.full_name, s.roll_no, s.admission_no].some((v) => String(v ?? '').toLowerCase().includes(q)));
-  }, [students, studentSearch]);
+    const className = (x) => batches.find((b) => b.id === x.batch_id)?.name || '';
+    return everyone.students
+      .filter((x) => [x.full_name, x.roll_no, x.admission_no].some((v) => String(v ?? '').toLowerCase().includes(q)))
+      .sort((x, y) => className(x).localeCompare(className(y), undefined, { numeric: true }) || Number(x.roll_no || 0) - Number(y.roll_no || 0));
+  }, [students, studentSearch, everyone.students, batches]);
+  const tableLoading = searching ? everyone.date !== selectedDate : loading;
   const totalPages = Math.ceil(filteredStudents.length / pageSize) || 1;
   const paginatedStudents = useMemo(() => {
     const start = (currentPage - 1) * pageSize;
@@ -829,12 +894,12 @@ export default function AttendancePage({ onRefreshCounts }) {
       <div className="page-header">
         <div>
           <h1 className="page-title">
-            {registerMode === 'monthly' ? 'Monthly Attendance Matrix' : 'Attendance'}
+            {registerMode === 'monthly' ? 'Monthly Register' : 'Attendance'}
           </h1>
           <p className="page-description">
             {registerMode === 'monthly'
-              ? 'Monthly roll call register, attendance trends, and Excel export'
-              : 'Select a batch and date to record attendance and dispatch parent alerts'}
+              ? 'Whole month of one class: print it, save as PDF or download as Excel'
+              : 'Choose a class and a date, then mark each student'}
           </p>
         </div>
 
@@ -862,9 +927,10 @@ export default function AttendancePage({ onRefreshCounts }) {
                 title="Connect Teacher Android App via Local Wi-Fi"
                 style={{ borderColor: 'var(--gold-border, #c5a880)', color: 'var(--gold-dark, #c5a880)', backgroundColor: 'rgba(197, 168, 128, 0.1)' }}
               >
-                📱 Teacher App Connect
+                Connect Teacher Phones
               </Button>
 
+              {can('mark_attendance') && !holiday && !searching && <>
               <Button
                 variant="outline"
                 size="sm"
@@ -885,16 +951,17 @@ export default function AttendancePage({ onRefreshCounts }) {
               >
                 Mark All Absent
               </Button>
+              </>}
 
-              <Button
+              {can('export_data') && <Button
                 variant="outline"
                 size="sm"
                 icon={Download}
                 onClick={handleExportDaily}
                 disabled={loading || isExportingDaily || students.length === 0}
               >
-                {isExportingDaily ? 'Exporting...' : 'Export (.xlsx)'}
-              </Button>
+                {isExportingDaily ? 'Exporting...' : 'Download Excel'}
+              </Button>}
 
               <Button
                 variant="outline"
@@ -938,7 +1005,7 @@ export default function AttendancePage({ onRefreshCounts }) {
           }}
         >
           <CalendarCheck size={16} color={registerMode === 'daily' ? 'var(--navy-900)' : 'var(--text-muted)'} />
-          <span>Daily Roll Call</span>
+          <span>Daily Attendance</span>
         </button>
 
         <button
@@ -960,7 +1027,7 @@ export default function AttendancePage({ onRefreshCounts }) {
           }}
         >
           <FileSpreadsheet size={16} color={registerMode === 'monthly' ? 'var(--gold-dark)' : 'var(--text-muted)'} />
-          <span>Monthly Register &amp; Analytics</span>
+          <span>Monthly Register</span>
           <span
             style={{
               fontSize: '10px',
@@ -971,7 +1038,7 @@ export default function AttendancePage({ onRefreshCounts }) {
               fontWeight: 700,
             }}
           >
-            New
+            PDF
           </span>
         </button>
       </div>
@@ -1046,7 +1113,7 @@ export default function AttendancePage({ onRefreshCounts }) {
       >
         <div style={{ flex: '1 1 180px', minWidth: '160px' }}>
           <label className="form-label" style={{ marginBottom: '4px' }}>
-            Roll Call Date
+            Date
           </label>
           <input
             type="date"
@@ -1061,29 +1128,46 @@ export default function AttendancePage({ onRefreshCounts }) {
 
         <div style={{ flex: '2 1 240px', minWidth: '200px' }}>
           <label className="form-label" style={{ marginBottom: '4px' }}>
-            Academic Cohort / Batch
+            Class
           </label>
           <select
             value={selectedBatchId}
             onChange={(e) => {
               setSelectedBatchId(e.target.value);
+              setStudentSearch('');
               setCurrentPage(1);
             }}
             className="form-select"
           >
             {batches.length === 0 ? (
-              <option value="">No batches created yet</option>
+              <option value="">No classes created yet</option>
             ) : (
               batches.map((b) => (
                 <option key={b.id} value={b.id}>
-                  {b.code} — {b.name} ({b.timing || 'Schedule TBD'})
+                  {b.name}{b.code ? ` (${b.code})` : ''}{b.timing ? ` • ${b.timing}` : ''}
                 </option>
               ))
             )}
           </select>
         </div>
 
-        {activeBatch && (
+        <div style={{ flex: '2 1 260px', minWidth: '220px' }}>
+          <label className="form-label" style={{ marginBottom: '4px' }} htmlFor="attendance-search">
+            Find a student (all classes)
+          </label>
+          <div className="search-field in-form">
+            <Search size={16} />
+            <input
+              id="attendance-search"
+              type="search"
+              placeholder="Name, roll no or admission no"
+              value={studentSearch}
+              onChange={(e) => { setStudentSearch(e.target.value); setCurrentPage(1); }}
+            />
+          </div>
+        </div>
+
+        {activeBatch && !searching && (
           <div
             style={{
               padding: '8px 14px',
@@ -1095,11 +1179,22 @@ export default function AttendancePage({ onRefreshCounts }) {
               marginBottom: '2px',
             }}
           >
-            <span style={{ color: 'var(--text-muted)' }}>Classroom: </span>
-            <strong>{activeBatch.classroom || 'TBD'}</strong>
+            <span style={{ color: 'var(--text-muted)' }}>Room: </span>
+            <strong>{activeBatch.classroom || '—'}</strong>
           </div>
         )}
       </div>
+
+      {holiday && (
+        <div className="reg-banner reg-banner-info" style={{ marginBottom: '20px', fontSize: '14px' }}>
+          <strong>{formatDay(selectedDate)} is a holiday: {holiday.name}.</strong> Attendance cannot be taken on this day.
+        </div>
+      )}
+      {!holiday && !can('mark_attendance') && (
+        <div className="reg-banner reg-banner-info" style={{ marginBottom: '20px' }}>
+          You can see attendance but not change it.
+        </div>
+      )}
 
       {/* Real-time Roll Call Counter Strip */}
       <div
@@ -1213,18 +1308,16 @@ export default function AttendancePage({ onRefreshCounts }) {
         </div>
       </div>
 
-      {/* Student search */}
-      <div className="toolbar-row">
-        <label className="search-field">
-          <Search size={16} />
-          <input
-            type="search"
-            placeholder="Search by name, roll no or admission no"
-            value={studentSearch}
-            onChange={(e) => { setStudentSearch(e.target.value); setCurrentPage(1); }}
-          />
-        </label>
-      </div>
+      {searching && !tableLoading && (
+        <div className="reg-banner reg-banner-info" style={{ marginBottom: '14px', justifyContent: 'space-between' }}>
+          <span>
+            Showing <strong>{filteredStudents.length}</strong> student{filteredStudents.length === 1 ? '' : 's'} from all classes. The counts above are only for {activeBatch?.name || 'the chosen class'}.
+          </span>
+          <button type="button" className="btn btn-outline" style={{ padding: '4px 12px', fontSize: '12px' }} onClick={() => { setStudentSearch(''); setCurrentPage(1); }}>
+            Clear search
+          </button>
+        </div>
+      )}
 
       {/* Attendance Register Table */}
       <div className="table-container">
@@ -1243,38 +1336,38 @@ export default function AttendancePage({ onRefreshCounts }) {
               </tr>
             </thead>
             <tbody>
-              {loading ? (
+              {tableLoading ? (
                 <tr>
                   <td colSpan={8} style={{ textAlign: 'center', padding: '36px', color: 'var(--text-muted)' }}>
                     <RefreshCw size={22} className="animate-spin" style={{ marginBottom: '8px' }} />
                     <div>Loading student register for {selectedDate}...</div>
                   </td>
                 </tr>
-              ) : students.length === 0 ? (
+              ) : !searching && students.length === 0 ? (
                 <tr>
                   <td colSpan={8} style={{ textAlign: 'center', padding: '48px 20px', color: 'var(--text-muted)' }}>
                     <Users size={32} color="var(--gold-dark)" style={{ marginBottom: '10px' }} />
                     <div style={{ fontSize: '15px', fontWeight: 600, color: 'var(--navy-950)' }}>
-                      No Students Enrolled in this Batch
+                      No Students Enrolled in this Class
                     </div>
                     <div style={{ fontSize: '12px', marginTop: '4px', maxWidth: '420px', margin: '4px auto 0' }}>
                       {batches.length === 0
-                        ? 'Create batches and enroll students to start tracking attendance.'
-                        : 'Go to Students Directory to assign students to this batch, or select a different batch above.'}
+                        ? 'Create classes and enroll students to start tracking attendance.'
+                        : 'Go to Students Directory to assign students to this class, or select a different class above.'}
                     </div>
                   </td>
                 </tr>
               ) : filteredStudents.length === 0 ? (
                 <tr>
                   <td colSpan={8} style={{ textAlign: 'center', padding: '36px', color: 'var(--text-muted)' }}>
-                    No student matches “{studentSearch}”.
+                    No student in any class matches “{studentSearch}”.
                   </td>
                 </tr>
               ) : (
                 paginatedStudents.map((student, index) => {
-                  const record =
-                    attendanceMap[student.id] ||
-                    (student.admission_no ? attendanceMap[student.admission_no] : null);
+                  const record = searching
+                    ? everyone.map[student.id]
+                    : attendanceMap[student.id] || (student.admission_no ? attendanceMap[student.admission_no] : null);
                   const currentStatus = record?.status || 'Unmarked';
                   const isRowSaving = savingId === student.id;
                   const rowNumber = (currentPage - 1) * pageSize + index + 1;
@@ -1291,6 +1384,9 @@ export default function AttendancePage({ onRefreshCounts }) {
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                           <strong style={{ color: 'var(--navy-950)' }}>{student.full_name}</strong>
                         </div>
+                        {searching && (
+                          <div style={{ fontSize: '11px', color: 'var(--gold-dark)', fontWeight: 600 }}>{classNameOf(student) || 'No class'}</div>
+                        )}
                       </td>
                       <td style={{ fontSize: '12px', fontFamily: 'var(--font-mono)' }}>
                         {student.roll_no || '—'}
@@ -1414,7 +1510,7 @@ export default function AttendancePage({ onRefreshCounts }) {
                                 color: 'var(--status-present)',
                                 fontWeight: 600,
                               }}
-                              title={`Dispatched at ${record.telegram_notified_at || 'today'}`}
+                              title={`Sent at ${record.telegram_notified_at || 'today'}`}
                             >
                               <CheckCircle2 size={13} /> Telegram Sent
                             </span>
@@ -1442,7 +1538,7 @@ export default function AttendancePage({ onRefreshCounts }) {
                                 color: '#0369a1',
                                 fontWeight: 500,
                               }}
-                              title="Guardian linked & ready to receive alert"
+                              title="Parent linked & ready to receive alert"
                             >
                               Parent Linked
                             </span>
@@ -1481,7 +1577,7 @@ export default function AttendancePage({ onRefreshCounts }) {
         <Pagination
           currentPage={currentPage}
           totalPages={totalPages}
-          totalItems={students.length}
+          totalItems={filteredStudents.length}
           pageSize={pageSize}
           onPageChange={setCurrentPage}
         />
@@ -1505,7 +1601,7 @@ export default function AttendancePage({ onRefreshCounts }) {
         >
           {(() => {
             const parent = activeTestStudent.parent_students?.[0]?.parents;
-            const record = attendanceMap[activeTestStudent.id];
+            const record = recordOf(activeTestStudent);
             const currentStatus = record?.status || 'Unmarked';
             const deepLinkInfo = parent ? getParentTelegramDeepLink(parent.linking_token || parent.id) : '';
 
@@ -1522,15 +1618,15 @@ export default function AttendancePage({ onRefreshCounts }) {
                   }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                    <span style={{ color: 'var(--text-muted)' }}>Student Ward:</span>
+                    <span style={{ color: 'var(--text-muted)' }}>Student:</span>
                     <strong>{activeTestStudent.full_name} ({activeTestStudent.admission_no})</strong>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                    <span style={{ color: 'var(--text-muted)' }}>Linked Guardian:</span>
-                    <strong>{parent?.full_name || 'No guardian linked'} {parent?.relationship ? `(${parent.relationship})` : ''}</strong>
+                    <span style={{ color: 'var(--text-muted)' }}>Linked Parent:</span>
+                    <strong>{parent?.full_name || 'No parent linked'} {parent?.relationship ? `(${parent.relationship})` : ''}</strong>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                    <span style={{ color: 'var(--text-muted)' }}>Current Roll Call Status:</span>
+                    <span style={{ color: 'var(--text-muted)' }}>Current Attendance Status:</span>
                     <Badge status={currentStatus}>{currentStatus}</Badge>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
@@ -1568,7 +1664,7 @@ export default function AttendancePage({ onRefreshCounts }) {
                           Parent Connected &amp; Ready
                         </div>
                         <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                          <strong>{parent.full_name}</strong> is verified to receive live roll call notifications.
+                          <strong>{parent.full_name}</strong> is verified to receive live attendance notifications.
                         </div>
                       </div>
                     </div>
@@ -1582,7 +1678,7 @@ export default function AttendancePage({ onRefreshCounts }) {
                         onClick={handleDispatchTelegramTest}
                         style={{ width: '100%', justifyContent: 'center', padding: '10px 16px', fontSize: '13px' }}
                       >
-                        {telegramDispatchStatus?.sending ? 'Sending Alert...' : `Dispatch Attendance Alert (${currentStatus})`}
+                        {telegramDispatchStatus?.sending ? 'Sending Alert...' : `Send Attendance Alert (${currentStatus})`}
                       </Button>
                     </div>
 
@@ -1656,10 +1752,10 @@ export default function AttendancePage({ onRefreshCounts }) {
                   >
                     <div>
                       <h4 style={{ margin: 0, fontSize: '14px', fontWeight: 700, color: 'var(--navy-950)' }}>
-                        Connect Guardian to Telegram Alerts
+                        Connect Parent to Telegram Alerts
                       </h4>
                       <p style={{ margin: '4px 0 0 0', fontSize: '12px', color: 'var(--text-muted)' }}>
-                        Send an invitation to {parent?.full_name || 'the guardian'}. Once opened, their account connects automatically.
+                        Send an invitation to {parent?.full_name || 'the parent'}. Once opened, their account connects automatically.
                       </p>
                     </div>
 
@@ -1775,11 +1871,11 @@ export default function AttendancePage({ onRefreshCounts }) {
                     >
                       {telegramDispatchStatus.success ? (
                         <div>
-                          <strong>Dispatched:</strong> {telegramDispatchStatus.message}
+                          <strong>Sent:</strong> {telegramDispatchStatus.message}
                         </div>
                       ) : (
                         <div>
-                          <strong>Dispatch Guard:</strong> {telegramDispatchStatus.error}
+                          <strong>Send Guard:</strong> {telegramDispatchStatus.error}
                         </div>
                       )}
                     </div>
@@ -1795,8 +1891,8 @@ export default function AttendancePage({ onRefreshCounts }) {
         <Modal
           isOpen={isBulkNotifyModalOpen}
           onClose={() => setIsBulkNotifyModalOpen(false)}
-          title="Send Batch Attendance Notifications"
-          subtitle={`Academic Cohort: ${activeBatch?.name || 'Selected Cohort'} • Date: ${selectedDate}`}
+          title="Send Class Attendance Notifications"
+          subtitle={`Academic Class: ${activeBatch?.name || 'Selected Cohort'} • Date: ${selectedDate}`}
           size="lg"
           footer={
             <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
@@ -1804,7 +1900,7 @@ export default function AttendancePage({ onRefreshCounts }) {
                 {bulkNotifyResults ? (
                   <span>Verified Telegram Bot API delivery records</span>
                 ) : (
-                  <span>Strict privacy: Guardians receive only their own child's roll call status</span>
+                  <span>Strict privacy: Parents receive only their own child's attendance status</span>
                 )}
               </div>
               <div style={{ display: 'flex', gap: '8px' }}>
@@ -1823,7 +1919,7 @@ export default function AttendancePage({ onRefreshCounts }) {
                     onClick={() => handleSendAttendanceNotifications(false)}
                     disabled={isDispatchingBatch || markedCount === 0}
                   >
-                    {isDispatchingBatch ? 'Dispatching Notices...' : 'Dispatch Parent Notices'}
+                    {isDispatchingBatch ? 'Sending Notices...' : 'Send Parent Notices'}
                   </Button>
                 ) : bulkNotifyResults.summary?.failed > 0 ? (
                   <Button
@@ -1843,7 +1939,7 @@ export default function AttendancePage({ onRefreshCounts }) {
                     onClick={() => handleSendAttendanceNotifications(false)}
                     disabled={isDispatchingBatch}
                   >
-                    Re-dispatch Batch
+                    Re-dispatch Class
                   </Button>
                 )}
               </div>
@@ -1874,7 +1970,7 @@ export default function AttendancePage({ onRefreshCounts }) {
                     <div style={{ fontSize: '18px', fontWeight: 700, color: 'var(--status-absent)' }}>{absentCount}</div>
                   </div>
                   <div style={{ padding: '10px', backgroundColor: '#e0f2fe', borderRadius: '6px', border: '1px solid #bae6fd', textAlign: 'center' }}>
-                    <div style={{ fontSize: '11px', color: '#0369a1' }}>Linked Guardians</div>
+                    <div style={{ fontSize: '11px', color: '#0369a1' }}>Linked Parents</div>
                     <div style={{ fontSize: '18px', fontWeight: 700, color: '#0369a1' }}>{eligibleLinkedCount}</div>
                   </div>
                 </div>
@@ -1950,7 +2046,7 @@ export default function AttendancePage({ onRefreshCounts }) {
                       }}
                     >
                       <div style={{ padding: '8px', backgroundColor: '#f1f5f9', borderRadius: '4px', textAlign: 'center' }}>
-                        <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Roll Call</div>
+                        <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Attendance</div>
                         <div style={{ fontSize: '16px', fontWeight: 700 }}>{bulkNotifyResults.summary.totalMarked}</div>
                       </div>
                       <div style={{ padding: '8px', backgroundColor: '#e0f2fe', borderRadius: '4px', textAlign: 'center', border: '1px solid #bae6fd' }}>
@@ -1958,7 +2054,7 @@ export default function AttendancePage({ onRefreshCounts }) {
                         <div style={{ fontSize: '16px', fontWeight: 700, color: '#0369a1' }}>{bulkNotifyResults.summary.eligibleLinked}</div>
                       </div>
                       <div style={{ padding: '8px', backgroundColor: 'var(--status-present-bg)', borderRadius: '4px', textAlign: 'center', border: '1px solid var(--status-present-border)' }}>
-                        <div style={{ fontSize: '11px', color: 'var(--status-present)' }}>Dispatched</div>
+                        <div style={{ fontSize: '11px', color: 'var(--status-present)' }}>Sent</div>
                         <div style={{ fontSize: '16px', fontWeight: 700, color: 'var(--status-present)' }}>{bulkNotifyResults.summary.sent}</div>
                       </div>
                       <div style={{ padding: '8px', backgroundColor: '#fef3c7', borderRadius: '4px', textAlign: 'center', border: '1px solid #fde68a' }}>
@@ -1992,9 +2088,9 @@ export default function AttendancePage({ onRefreshCounts }) {
                       <table className="erp-table" style={{ fontSize: '12px' }}>
                         <thead>
                           <tr>
-                            <th>Student Ward</th>
+                            <th>Student</th>
                             <th>Status</th>
-                            <th>Guardian Name</th>
+                            <th>Parent Name</th>
                             <th>Telegram Chat</th>
                             <th style={{ textAlign: 'right' }}>Result</th>
                           </tr>
@@ -2015,7 +2111,7 @@ export default function AttendancePage({ onRefreshCounts }) {
                               <td style={{ textAlign: 'right' }}>
                                 {d.result === 'sent' ? (
                                   <span style={{ color: 'var(--status-present)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
-                                    <CheckCircle2 size={12} /> Dispatched
+                                    <CheckCircle2 size={12} /> Sent
                                   </span>
                                 ) : d.result === 'already_notified' ? (
                                   <span style={{ color: '#0369a1', fontSize: '11px' }}>
@@ -2048,7 +2144,7 @@ export default function AttendancePage({ onRefreshCounts }) {
                       fontSize: '12px',
                     }}
                   >
-                    <strong>Dispatch Error:</strong> {bulkNotifyResults.error}
+                    <strong>Send Error:</strong> {bulkNotifyResults.error}
                   </div>
                 )}
               </div>

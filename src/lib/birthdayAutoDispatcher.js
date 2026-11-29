@@ -82,7 +82,7 @@ export async function checkAndDispatchBirthdayWishes({ force = false } = {}) {
       students = data;
     }
   } catch (err) {
-    console.warn('Error querying students for birthday dispatch:', err);
+    console.warn('Error querying students for birthday send:', err);
   }
 
   // Filter students whose birthday is today

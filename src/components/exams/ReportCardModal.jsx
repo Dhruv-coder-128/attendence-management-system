@@ -25,7 +25,7 @@ export default function ReportCardModal({
 
   if (!isOpen || !student) return null;
 
-  const handlePrint = () => printDocument('printable-report-card');
+  const handlePrint = () => printDocument('printable-report-card', { fileName: `Report Card ${student.full_name || ''} ${exam?.name || ''}` });
 
   const todayStr = new Date().toLocaleDateString('en-IN', {
     day: 'numeric',
@@ -180,7 +180,7 @@ export default function ReportCardModal({
                 </span>
                 <span>
                   {student.courses?.name || exam?.courses?.name || 'Academic Course'} (
-                  {student.batches?.name || exam?.batches?.name || 'General Batch'})
+                  {student.batches?.name || exam?.batches?.name || 'General Class'})
                 </span>
               </div>
 
@@ -233,7 +233,7 @@ export default function ReportCardModal({
                 <tbody>
                   <tr style={{ borderBottom: '1px solid #e2e8f0' }}>
                     <td style={{ padding: '10px 12px', fontWeight: 600 }}>
-                      {exam?.subject || 'General Assessment'}
+                      {exam?.subject || 'General Exam'}
                     </td>
                     <td style={{ padding: '10px', textAlign: 'center', fontFamily: 'var(--font-mono)' }}>
                       {totalMarks}

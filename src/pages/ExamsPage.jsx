@@ -35,6 +35,7 @@ import {
   computeExamResult,
 } from '../lib/examService';
 import { sendExamResultsTelegram } from '../lib/telegramClient';
+import { openExternalLink } from '../lib/externalOpener';
 
 export default function ExamsPage() {
   const [exams, setExams] = useState([]);
@@ -79,6 +80,7 @@ export default function ExamsPage() {
   const [marksLoading, setMarksLoading] = useState(false);
   const [isSavingMarks, setIsSavingMarks] = useState(false);
   const [isDispatchingTelegram, setIsDispatchingTelegram] = useState(false);
+  const [sendReport, setSendReport] = useState(null); // { exam, res, opened: Set }
 
   // Report Card Modal State
   const [reportCardStudent, setReportCardStudent] = useState(null);
@@ -267,31 +269,20 @@ export default function ExamsPage() {
     }
   };
 
-  // Dispatch Telegram Results for Exam
+  // Send each student's result to the parents: Telegram where connected, WhatsApp buttons for the rest
   const handleDispatchTelegram = async (exam) => {
-    if (!confirm(`Send official Telegram exam result notifications for "${exam.name}" to all verified guardians?`)) {
-      return;
-    }
+    const editingThis = activeMarksExam && activeMarksExam.id === exam.id;
+    if (!confirm(`Send the results of "${exam.name}" to the parents?${editingThis ? ' The marks on screen are saved first.' : ''}`)) return;
     setIsDispatchingTelegram(true);
     try {
-      let currentMarks = marksRows;
-      if (!activeMarksExam || activeMarksExam.id !== exam.id || currentMarks.length === 0) {
-        currentMarks = await fetchExamBatchMarks(exam.id, exam.batch_id, exam.course_id);
-      }
-
-      const res = await sendExamResultsTelegram({
-        examId: exam.id,
-        examData: exam,
-        marksData: currentMarks,
-      });
-
-      if (res.success) {
-        showToast(res.message);
-      } else {
-        showToast(res.error || 'Failed to dispatch exam notifications.');
-      }
+      if (editingThis && marksRows.length) await saveExamMarks(exam.id, marksRows); // never send marks that are not saved
+      const saved = await fetchExamBatchMarks(exam.id, exam.batch_id, exam.course_id);
+      if (editingThis) setMarksRows(saved);
+      const res = await sendExamResultsTelegram({ examId: exam.id, examData: exam, marksData: saved });
+      if (res.ok) setSendReport({ exam, res, opened: new Set() });
+      else alert(res.error || 'Could not send the results.');
     } catch (err) {
-      showToast('Error dispatching notifications: ' + err.message);
+      alert('Could not send the results: ' + err.message);
     } finally {
       setIsDispatchingTelegram(false);
     }
@@ -372,7 +363,7 @@ export default function ExamsPage() {
         <div>
           <h1 className="page-title">Exams</h1>
           <p className="page-description">
-            Schedule examinations, record batch marks, and generate student report cards
+            Schedule examinations, record class marks, and generate student report cards
           </p>
         </div>
 
@@ -483,7 +474,7 @@ export default function ExamsPage() {
             }}
             className="form-select"
           >
-            <option value="All">All Batches</option>
+            <option value="All">All Classes</option>
             {batches.map((b) => (
               <option key={b.id} value={b.id}>
                 {b.code} — {b.name}
@@ -546,7 +537,7 @@ export default function ExamsPage() {
                       No Examinations Scheduled
                     </div>
                     <div style={{ fontSize: '12px', marginTop: '4px', maxWidth: '380px', margin: '4px auto 16px' }}>
-                      Create your first unit test or term examination schedule to record marks and dispatch guardian reports.
+                      Create your first unit test or term examination schedule to record marks and send parent reports.
                     </div>
                     <Button variant="primary" size="sm" icon={Plus} onClick={handleOpenCreateExam}>
                       Create Examination
@@ -618,7 +609,7 @@ export default function ExamsPage() {
                           size="sm"
                           icon={FileSpreadsheet}
                           onClick={() => handleOpenMarksEntry(exam)}
-                          title="Enter Batch Student Marks"
+                          title="Enter Class Student Marks"
                         >
                           Marks Entry
                         </Button>
@@ -629,9 +620,9 @@ export default function ExamsPage() {
                           icon={Send}
                           onClick={() => handleDispatchTelegram(exam)}
                           disabled={isDispatchingTelegram}
-                          title="Dispatch Results via Telegram to Guardians"
+                          title="Send each student's result to the parents"
                         >
-                          Telegram
+                          Send Results
                         </Button>
 
                         <Button
@@ -750,11 +741,11 @@ export default function ExamsPage() {
             />
 
             <Select
-              label="Cohort Batch (Optional)"
+              label="Class (Optional)"
               value={examFormData.batch_id}
               onChange={(e) => setExamFormData({ ...examFormData, batch_id: e.target.value })}
               options={formBatches.map((b) => ({ value: b.id, label: `${b.code} — ${b.name}` }))}
-              placeholder="All Batches in Stream..."
+              placeholder="All Classes in Stream..."
             />
           </div>
 
@@ -848,9 +839,9 @@ export default function ExamsPage() {
                   icon={Send}
                   onClick={() => handleDispatchTelegram(activeMarksExam)}
                   disabled={isDispatchingTelegram || batchStats.graded === 0}
-                  title="Dispatch results to verified guardians on Telegram"
+                  title="Save the marks and send each result to the parents"
                 >
-                  {isDispatchingTelegram ? 'Dispatching...' : 'Dispatch Telegram Results'}
+                  {isDispatchingTelegram ? 'Sending...' : 'Send Results to Parents'}
                 </Button>
 
                 <Button
@@ -936,12 +927,12 @@ export default function ExamsPage() {
             {marksLoading ? (
               <div style={{ textAlign: 'center', padding: '36px', color: 'var(--text-muted)' }}>
                 <RefreshCw size={22} className="animate-spin" style={{ marginBottom: '8px' }} />
-                <div>Loading cohort student roster...</div>
+                <div>Loading class student roster...</div>
               </div>
             ) : marksRows.length === 0 ? (
               <div style={{ textAlign: 'center', padding: '36px', color: 'var(--text-muted)' }}>
                 <Users size={32} style={{ marginBottom: '8px' }} />
-                <div>No active students assigned to this course or batch.</div>
+                <div>No active students assigned to this course or class.</div>
               </div>
             ) : (
               <div style={{ maxHeight: 'calc(55vh / var(--ui-zoom, 1))', overflowY: 'auto', border: '1px solid var(--border-subtle)', borderRadius: '6px' }}>
@@ -1088,6 +1079,52 @@ export default function ExamsPage() {
           marksRecord={reportCardMark}
         />
       )}
+      {/* Who got the result, and WhatsApp buttons for the rest */}
+      {sendReport && (
+        <Modal
+          isOpen
+          onClose={() => setSendReport(null)}
+          title={`Results sent: ${sendReport.exam.name}`}
+          size="md"
+          footer={<div style={{ display: 'flex', justifyContent: 'flex-end', width: '100%' }}><Button variant="outline" size="sm" onClick={() => setSendReport(null)}>Done</Button></div>}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div className={sendReport.res.sentCount ? 'reg-banner reg-banner-ok' : 'reg-banner reg-banner-info'}>{sendReport.res.message}</div>
+            {sendReport.res.results.some((r) => r.telegram !== 'sent') && (
+              <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                Click WhatsApp for each student below. WhatsApp opens with the result already typed; press Send there.
+              </div>
+            )}
+            <div style={{ maxHeight: '360px', overflowY: 'auto', border: '1px solid var(--border-subtle)', borderRadius: '6px' }}>
+              {sendReport.res.results.map((r) => (
+                <div key={r.student_id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', padding: '8px 12px', borderBottom: '1px solid var(--border-subtle)', fontSize: '13px' }}>
+                  <div>
+                    <div style={{ fontWeight: 600 }}>{r.roll_no != null && r.roll_no !== '—' ? `${r.roll_no}. ` : ''}{r.full_name}</div>
+                    <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{r.parentName || 'No parent added'}</div>
+                  </div>
+                  {r.telegram === 'sent' ? (
+                    <span style={{ color: 'var(--status-present)', fontWeight: 700, fontSize: '12px' }}>✓ Sent on Telegram</span>
+                  ) : r.whatsappUrl ? (
+                    <Button
+                      variant={sendReport.opened.has(r.student_id) ? 'outline' : 'primary'}
+                      size="sm"
+                      onClick={() => {
+                        openExternalLink(r.whatsappUrl);
+                        setSendReport((prev) => ({ ...prev, opened: new Set(prev.opened).add(r.student_id) }));
+                      }}
+                    >
+                      {sendReport.opened.has(r.student_id) ? 'WhatsApp opened ✓' : 'Send on WhatsApp'}
+                    </Button>
+                  ) : (
+                    <span style={{ color: 'var(--text-muted)', fontSize: '12px' }}>No parent phone number</span>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        </Modal>
+      )}
+
     </div>
   );
 }

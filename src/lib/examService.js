@@ -305,12 +305,8 @@ export async function saveExamMarks(examId, marksRows) {
     if (error) throw error;
     return { success: true, count: data?.length || payload.length };
   } catch (err) {
-    console.warn('saveExamMarks fallback to memory storage:', err.message);
-    if (!memoryMarks[examId]) memoryMarks[examId] = {};
-    payload.forEach((p) => {
-      memoryMarks[examId][p.student_id] = p;
-    });
-    return { success: true, count: payload.length };
+    // Never pretend: marks that were not saved must not look saved (they would vanish on restart)
+    throw new Error('Marks were not saved: ' + (err.message || err));
   }
 }
 

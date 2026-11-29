@@ -160,7 +160,7 @@ function toSessionUser(profile) {
     role,
     aud: 'authenticated',
     user_metadata: { full_name: profile.full_name || 'Staff User', role },
-    app_metadata: { role, permissions, provider: 'email' },
+    app_metadata: { role, permissions, permissions_custom: Boolean(profile.permissions_custom), provider: 'email' },
   };
 }
 
@@ -185,7 +185,7 @@ export async function resetLocalPassword(email, newPassword, licenseKey) {
     return { ok: false, error: 'Reset key does not match the license key of this installation.' };
   }
   const profile = (await listLocalProfiles()).find((p) => (p.email || '').toLowerCase() === cleanEmail);
-  if (!profile) return { ok: false, error: 'No local account exists with this email.' };
+  if (!profile) return { ok: false, error: 'No account with this username or email on this computer.' };
   const { error } = await createLocalTableQueryBuilder('user_profiles')
     .update({ password_hash: await hashPassword(newPassword), updated_at: new Date().toISOString() })
     .eq('id', profile.id);
@@ -200,7 +200,7 @@ export async function resetLocalPassword(email, newPassword, licenseKey) {
 export const unifiedAuth = {
   async signInWithPassword({ email, password }) {
     const cleanEmail = (email || '').trim().toLowerCase();
-    if (!cleanEmail || !password) return authError('Please enter your email and password.');
+    if (!cleanEmail || !password) return authError('Please enter your username and password.');
 
     if (!isLocalAuthMode()) {
       try {
@@ -217,7 +217,7 @@ export const unifiedAuth = {
       return authError(
         profile && !profile.password_hash
           ? 'This account has no password yet. Ask the owner to reset it, or use "Forgot password" with the license key.'
-          : 'Invalid email or password.'
+          : 'Wrong username or password.'
       );
     }
     if (profile.is_active === false) return authError('This account has been deactivated. Please contact the institution owner.');
@@ -226,7 +226,7 @@ export const unifiedAuth = {
 
   async signUp({ email, password, options }) {
     const cleanEmail = (email || '').trim().toLowerCase();
-    if (!cleanEmail || !password || password.length < 6) return authError('Enter an email and a password of at least 6 characters.');
+    if (!cleanEmail || !password || password.length < 6) return authError('Enter a username and a password of at least 6 characters.');
 
     if (!isLocalAuthMode()) {
       const res = await getSupabaseClient().auth.signUp({ email: cleanEmail, password, options });

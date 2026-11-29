@@ -32,7 +32,6 @@ import {
   getStudentFeeRecord,
   recordFeePayment,
   computeFeeStatus,
-  getStandardCoursePolicy,
 } from '../../lib/feeService';
 import { sendVerifiedFeeReminder } from '../../lib/telegramClient';
 import { fetchStudentExamResults } from '../../lib/examService';
@@ -145,7 +144,7 @@ export default function StudentAcademicDossier({
       const sortedRecords = Array.from(dedupedMap.values()).sort((a, b) => b.date.localeCompare(a.date));
       setAttendanceRecords(sortedRecords);
     } catch (err) {
-      console.warn('Error loading attendance for dossier:', err);
+      console.warn('Error loading attendance for profile:', err);
     } finally {
       setAttendanceLoading(false);
     }
@@ -203,16 +202,16 @@ export default function StudentAcademicDossier({
         setGuardians([
           {
             id: 'syn_' + student.id,
-            relationship: student.guardian_relationship || student.parents?.relationship || 'Guardian',
+            relationship: student.guardian_relationship || student.parents?.relationship || 'Parent',
             is_primary_contact: true,
             contact_priority: 'primary',
             can_receive_alerts: true,
             alert_preference: 'all',
             parents: student.parents || {
               id: 'p_' + student.id,
-              full_name: student.guardian_name || 'Guardian',
+              full_name: student.guardian_name || 'Parent',
               phone: student.guardian_phone || student.phone || '',
-              relationship: student.guardian_relationship || 'Guardian',
+              relationship: student.guardian_relationship || 'Parent',
               is_verified: false,
               preferred_notification_channel: 'telegram',
             },
@@ -222,7 +221,7 @@ export default function StudentAcademicDossier({
         setGuardians(student.parent_students || []);
       }
     } catch (err) {
-      console.warn('Error fetching guardians:', err);
+      console.warn('Error fetching parents:', err);
       setGuardians(student.parent_students || []);
     } finally {
       setGuardiansLoading(false);
@@ -304,8 +303,7 @@ export default function StudentAcademicDossier({
 
   // Fee computation - 100% synchronized with student record & feesPage
   const computedFee = useMemo(() => {
-    const policy = getStandardCoursePolicy(student?.courses);
-    const total = Number(student?.tuition_fee) || Number(feeRecord?.total_amount) || policy.total;
+    const total = Number(student?.tuition_fee) || Number(feeRecord?.total_amount) || 0;
     const paid = (student?.fee_paid !== undefined && student?.fee_paid !== null)
       ? Number(student.fee_paid)
       : (feeRecord?.paid_amount !== undefined && feeRecord?.paid_amount !== null)
@@ -394,7 +392,7 @@ export default function StudentAcademicDossier({
         alert('Notice: ' + res.error);
       }
     } catch (err) {
-      alert('Failed to dispatch reminder: ' + err.message);
+      alert('Failed to send reminder: ' + err.message);
     } finally {
       setIsSendingReminder(false);
     }
@@ -408,7 +406,7 @@ export default function StudentAcademicDossier({
         .update({ alert_preference: newPref })
         .eq('id', parentStudentId);
 
-      showToast(`Guardian alert preference updated to: ${newPref === 'all' ? 'All Alerts' : 'Emergency Only'}`);
+      showToast(`Parent alert preference updated to: ${newPref === 'all' ? 'All Alerts' : 'Emergency Only'}`);
       setGuardians((prev) =>
         prev.map((g) => (g.id === parentStudentId ? { ...g, alert_preference: newPref } : g))
       );
@@ -431,7 +429,7 @@ export default function StudentAcademicDossier({
         .eq('id', parentStudentId);
 
       if (error) throw error;
-      showToast('Primary guardian updated successfully!');
+      showToast('Primary parent updated successfully!');
       fetchGuardiansData();
     } catch (err) {
       alert('Failed to update primary contact: ' + err.message);
@@ -475,7 +473,7 @@ export default function StudentAcademicDossier({
       fetchGuardiansData();
       if (onUpdateStudent) onUpdateStudent();
     } catch (err) {
-      alert('Failed to add guardian: ' + err.message);
+      alert('Failed to add parent: ' + err.message);
     } finally {
       setIsSavingGuardian(false);
     }
@@ -487,7 +485,7 @@ export default function StudentAcademicDossier({
     { id: 'overview', label: 'Overview', icon: User },
     { id: 'attendance', label: `Attendance (${attendanceMetrics.rate}%)`, icon: TrendingUp },
     { id: 'fees', label: 'Fees & Dues', icon: CreditCard },
-    { id: 'guardians', label: `Guardians (${guardians.length})`, icon: ShieldCheck },
+    { id: 'guardians', label: `Parents (${guardians.length})`, icon: ShieldCheck },
     { id: 'results', label: `Results (${examResults.length})`, icon: Award },
   ];
 
@@ -501,7 +499,7 @@ export default function StudentAcademicDossier({
       footer={
         <div style={{ display: 'flex', justifyContent: 'flex-end', width: '100%' }}>
           <Button variant="outline" size="sm" onClick={onClose}>
-            Close Dossier
+            Close Profile
           </Button>
         </div>
       }
@@ -577,7 +575,7 @@ export default function StudentAcademicDossier({
                 {student.full_name}
               </div>
               <div style={{ fontSize: '12px', color: 'var(--gold-light)' }}>
-                {student.courses?.name || 'Academic Stream'} &bull; {student.batches?.name || 'Cohort'}
+                {student.courses?.name || 'Academic Stream'} &bull; {student.batches?.name || 'Class'}
               </div>
               <div style={{ fontSize: '11px', color: '#94a3b8', fontFamily: 'var(--font-mono)' }}>
                 Adm No: {student.admission_no} {student.roll_no ? `• Roll: ${student.roll_no}` : ''}
@@ -663,7 +661,7 @@ export default function StudentAcademicDossier({
                 padding: '3px 9px',
                 fontSize: '11px',
               }}
-              title="Print Official Dossier"
+              title="Print Official Profile"
             >
               Print
             </Button>
@@ -802,7 +800,7 @@ export default function StudentAcademicDossier({
                       Admission Date &amp; Blood Group
                     </span>
                     <span>
-                      {student.enrollment_date || '—'} &bull; {student.blood_group || 'O+'}
+                      {student.enrollment_date || '—'} &bull; {student.blood_group || '—'}
                     </span>
                   </div>
 
@@ -1253,7 +1251,7 @@ export default function StudentAcademicDossier({
                     icon={Plus}
                     onClick={() => setIsLinkGuardianModalOpen(true)}
                   >
-                    Add / Link Guardian
+                    Add / Link Parent
                   </Button>
                 </div>
 
@@ -1263,7 +1261,7 @@ export default function StudentAcademicDossier({
                   </div>
                 ) : guardians.length === 0 ? (
                   <div style={{ textAlign: 'center', padding: '24px', color: 'var(--text-muted)', fontSize: '12px' }}>
-                    No guardians linked to this student yet. Click "Add / Link Guardian" above.
+                    No parents linked to this student yet. Click "Add / Link Parent" above.
                   </div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
@@ -1311,7 +1309,7 @@ export default function StudentAcademicDossier({
                             <div>
                               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                                 <strong style={{ fontSize: '14px', color: 'var(--navy-950)' }}>
-                                  {parent.full_name || 'Guardian'}
+                                  {parent.full_name || 'Parent'}
                                 </strong>
                                 <span
                                   style={{
@@ -1323,7 +1321,7 @@ export default function StudentAcademicDossier({
                                     fontWeight: 600,
                                   }}
                                 >
-                                  {g.relationship || parent.relationship || 'Guardian'}
+                                  {g.relationship || parent.relationship || 'Parent'}
                                 </span>
                                 {isPrimary && (
                                   <span
@@ -1575,7 +1573,7 @@ export default function StudentAcademicDossier({
         <Modal
           isOpen={isLinkGuardianModalOpen}
           onClose={() => setIsLinkGuardianModalOpen(false)}
-          title="Link Parent / Guardian"
+          title="Link Parent"
           subtitle={`For student: ${student.full_name}`}
           footer={
             <>
@@ -1583,14 +1581,14 @@ export default function StudentAcademicDossier({
                 Cancel
               </Button>
               <Button variant="primary" size="sm" onClick={handleSaveNewGuardian} disabled={isSavingGuardian}>
-                {isSavingGuardian ? 'Saving...' : 'Link Guardian'}
+                {isSavingGuardian ? 'Saving...' : 'Link Parent'}
               </Button>
             </>
           }
         >
           <form onSubmit={handleSaveNewGuardian}>
             <Input
-              label="Guardian Full Name"
+              label="Parent Full Name"
               value={newGuardianForm.fullName}
               onChange={(e) => setNewGuardianForm({ ...newGuardianForm, fullName: e.target.value })}
               placeholder="e.g. Savita Sharma"
@@ -1631,7 +1629,7 @@ export default function StudentAcademicDossier({
                 value={newGuardianForm.alertPreference}
                 onChange={(e) => setNewGuardianForm({ ...newGuardianForm, alertPreference: e.target.value })}
                 options={[
-                  { value: 'all', label: 'All Alerts (Roll Call + Fees + Exams)' },
+                  { value: 'all', label: 'All Alerts (Attendance + Fees + Exams)' },
                   { value: 'emergency_only', label: 'Emergency Only (Absences/Failures/Overdue)' },
                   { value: 'none', label: 'Muted' },
                 ]}

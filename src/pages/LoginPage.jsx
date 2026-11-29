@@ -74,7 +74,7 @@ export default function LoginPage({ onLoginSuccess }) {
     }
 
     if (!forgotEmail || !resetKey || !newPassword) {
-      setForgotError('Please fill in your email, license key, and new password.');
+      setForgotError('Please fill in your username, licence key and new password.');
       return;
     }
     if (newPassword.length < 6) {
@@ -106,7 +106,7 @@ export default function LoginPage({ onLoginSuccess }) {
     setSuccessMessage('');
 
     if (!email || !password) {
-      setErrorMessage('Please provide both institutional email and password.');
+      setErrorMessage(isCloudMode ? 'Please enter your email and password.' : 'Please enter your username and password.');
       return;
     }
 
@@ -136,7 +136,7 @@ export default function LoginPage({ onLoginSuccess }) {
     } catch (err) {
       console.error('Auth error:', err);
       if (err.message?.includes('Invalid login credentials')) {
-        setErrorMessage('Invalid email or password.');
+        setErrorMessage(isCloudMode ? 'Wrong email or password.' : 'Wrong username or password.');
       } else if (err.message?.includes('Email not confirmed')) {
         setErrorMessage('Email address has not been confirmed yet. Please check your inbox.');
       } else {
@@ -328,13 +328,13 @@ export default function LoginPage({ onLoginSuccess }) {
           )}
 
           <Input
-            label="Institutional Email"
-            type="email"
+            label={isCloudMode ? 'Email' : 'Username or email'}
+            type={isCloudMode ? 'email' : 'text'}
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            placeholder="admin@sms.edu"
+            placeholder={isCloudMode ? 'admin@school.com' : 'e.g. owner or rahul'}
             required
-            autoComplete="email"
+            autoComplete="username"
           />
 
           <Input
@@ -514,8 +514,8 @@ export default function LoginPage({ onLoginSuccess }) {
 
               <form onSubmit={handleExecutePasswordReset} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                 <Input
-                  label="Institutional Email"
-                  type="email"
+                  label={isCloudMode ? 'Email' : 'Username or email'}
+                  type={isCloudMode ? 'email' : 'text'}
                   value={forgotEmail}
                   onChange={(e) => setForgotEmail(e.target.value)}
                   placeholder="admin@sms.edu"

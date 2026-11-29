@@ -36,6 +36,9 @@ pub struct HubState {
     pub attendance: HashMap<String, Value>,
     pub is_locked: bool,
     pub failed_pair_attempts: u32,
+    pub school_name: String,
+    /// School holidays [{date, name}] sent by the PC app; no attendance is accepted on these dates.
+    pub holidays: Vec<Value>,
 }
 
 /// Origins of our own apps (Tauri desktop webview, Capacitor APK). Anything else is a foreign website.
@@ -259,10 +262,18 @@ pub fn start_hub_server(app_data_dir: PathBuf, preferred_port: u16) -> (SharedHu
     let att_path = app_data_dir.join("attendance_sync.json");
 
     let mut initial_batches = Vec::new();
+    let mut initial_school_name = String::new();
+    let mut initial_holidays: Vec<Value> = Vec::new();
     let mut initial_students = Vec::new();
     let mut initial_attendance = HashMap::new();
 
     if let Some(db_json) = load_json_file(&db_path) {
+        if let Some(name) = db_json.get("school_name").and_then(|v| v.as_str()) {
+            initial_school_name = name.to_string();
+        }
+        if let Some(h) = db_json.get("holidays").and_then(|v| v.as_array()) {
+            initial_holidays = h.clone();
+        }
         if let Some(b_arr) = db_json.get("batches").and_then(|v| v.as_array()) {
             initial_batches = b_arr.clone();
         }
@@ -367,6 +378,8 @@ pub fn start_hub_server(app_data_dir: PathBuf, preferred_port: u16) -> (SharedHu
                 attendance: initial_attendance,
                 is_locked: false,
                 failed_pair_attempts: 0,
+                school_name: initial_school_name.clone(),
+                holidays: initial_holidays.clone(),
             }));
             let info = HubServerInfo {
                 ok: false,
@@ -412,6 +425,8 @@ pub fn start_hub_server(app_data_dir: PathBuf, preferred_port: u16) -> (SharedHu
         attendance: initial_attendance.clone(),
         is_locked: false,
         failed_pair_attempts: 0,
+        school_name: initial_school_name,
+        holidays: initial_holidays,
     }));
 
     let info = HubServerInfo {
@@ -642,6 +657,8 @@ fn handle_get_action(
                         "attendanceCount": write_guard.attendance.len(),
                         "is_locked": write_guard.is_locked,
                         "isLocked": write_guard.is_locked,
+                        "schoolName": write_guard.school_name,
+                        "holidays": write_guard.holidays,
                         "status": if write_guard.is_locked { "locked" } else { "active" },
                         "timestamp": chrono_now_iso(),
                     }),
@@ -1032,6 +1049,14 @@ fn handle_post_action(
                 );
             }
 
+            if let Some(h) = guard.holidays.iter().find(|h| h.get("date").and_then(|v| v.as_str()) == Some(date.as_str())) {
+                let name = h.get("name").and_then(|v| v.as_str()).unwrap_or("Holiday");
+                return (
+                    409,
+                    json!({ "ok": false, "holiday": true, "error": format!("{} is a school holiday ({}). Attendance cannot be taken on a holiday.", date, name) }),
+                );
+            }
+
             let matched_batch = guard.batches.iter().find(|b| {
                 let b_id = b.get("id").and_then(|v| v.as_str()).unwrap_or("");
                 let b_code = b.get("code").and_then(|v| v.as_str()).unwrap_or("");
@@ -1200,6 +1225,21 @@ fn handle_post_action(
             let mut att_updated = false;
             let now_iso = chrono_now_iso();
 
+            if let Some(name) = payload.get("schoolName").and_then(|v| v.as_str()) {
+                let name: String = name.trim().chars().take(120).collect();
+                if !name.is_empty() && name != guard.school_name {
+                    guard.school_name = name;
+                    updated = true;
+                }
+            }
+
+            if let Some(h_arr) = payload.get("holidays").and_then(|v| v.as_array()) {
+                if *h_arr != guard.holidays {
+                    guard.holidays = h_arr.iter().take(400).cloned().collect();
+                    updated = true;
+                }
+            }
+
             if let Some(b_arr) = payload.get("batches").and_then(|v| v.as_array()) {
                 guard.batches = b_arr.clone();
                 updated = true;
@@ -1233,6 +1273,8 @@ fn handle_post_action(
                 let db_file = guard.app_data_dir.join("school_database.json");
                 let db_payload = json!({
                     "last_synced": now_iso,
+                    "school_name": guard.school_name,
+                    "holidays": guard.holidays,
                     "batches": guard.batches,
                     "students": guard.students
                 });

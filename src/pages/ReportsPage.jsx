@@ -610,9 +610,9 @@ export default function ReportsPage() {
             size="sm"
             icon={Printer}
             onClick={handlePrint}
-            title="Print Official Dossier"
+            title="Print Official Profile"
           >
-            Print Dossier
+            Print Profile
           </Button>
 
           <Button
@@ -656,7 +656,7 @@ export default function ReportsPage() {
       >
         <div style={{ minWidth: '220px' }}>
           <div style={{ fontSize: '11px', fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-            Institutional Roll Call Health
+            School Attendance Health
           </div>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: '10px', marginTop: '4px' }}>
             <span style={{ fontSize: '28px', fontWeight: 900, color: '#38bdf8' }}>
@@ -732,7 +732,7 @@ export default function ReportsPage() {
             </div>
           </div>
           <div style={{ fontSize: '11px', color: '#64748b', marginTop: '8px' }}>
-            Active across {totalBatchesCount} cohorts
+            Across {totalBatchesCount} classes
           </div>
         </div>
 
@@ -838,7 +838,7 @@ export default function ReportsPage() {
           }}
         >
           <CreditCard size={16} />
-          <span>Financial &amp; Fee Ledger</span>
+          <span>Fees</span>
         </button>
 
         <button
@@ -976,7 +976,7 @@ export default function ReportsPage() {
               <option value="all">All Rates</option>
               <option value="high">High (≥ 80%)</option>
               <option value="critical">Critical (&lt; 50%)</option>
-              <option value="pending">Pending Roll Call</option>
+              <option value="pending">Pending Attendance</option>
             </select>
           </div>
         )}
@@ -1047,7 +1047,7 @@ export default function ReportsPage() {
             <table className="erp-table">
               <thead>
                 <tr>
-                  <th>Batch / Standard</th>
+                  <th>Class / Standard</th>
                   <th>Division</th>
                   <th>Schedule</th>
                   <th style={{ textAlign: 'center' }}>Total</th>
@@ -1063,7 +1063,7 @@ export default function ReportsPage() {
                 {filteredAttendanceData.length === 0 ? (
                   <tr>
                     <td colSpan={10} style={{ textAlign: 'center', padding: '36px', color: '#64748b' }}>
-                      No cohort records match the selected date or search filter.
+                      No class records match the selected date or search filter.
                     </td>
                   </tr>
                 ) : (
@@ -1216,7 +1216,7 @@ export default function ReportsPage() {
               <thead>
                 <tr>
                   <th>Student</th>
-                  <th>Standard / Batch</th>
+                  <th>Standard / Class</th>
                   <th>Total Fee</th>
                   <th>Paid Amount</th>
                   <th>Balance Due</th>
@@ -1395,7 +1395,7 @@ export default function ReportsPage() {
               Master Student &amp; Guardian Directory Dossier
             </div>
             <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
-              Complete institutional roster with verified guardian phone numbers and Telegram connectivity
+              Complete school roster with verified parent phone numbers and Telegram connectivity
             </div>
           </div>
 
@@ -1406,7 +1406,7 @@ export default function ReportsPage() {
                   <th>Student Full Name</th>
                   <th>Class / Standard</th>
                   <th>Student Contact</th>
-                  <th>Guardian Information</th>
+                  <th>Parent Information</th>
                   <th>Relationship</th>
                   <th>Telegram Link</th>
                 </tr>
@@ -1653,7 +1653,7 @@ export default function ReportsPage() {
                 <div style={{ textAlign: 'center', padding: '40px 20px', color: '#64748b' }}>
                   <Users size={36} color="#94a3b8" style={{ margin: '0 auto 10px' }} />
                   <div style={{ fontWeight: 700, fontSize: '15px', color: '#0f172a' }}>
-                    No Students Enrolled in this Cohort
+                    No Students Enrolled in this Class
                   </div>
                   <div style={{ fontSize: '12px', marginTop: '4px' }}>
                     Assign students to this division from the Student Management directory.
@@ -1783,7 +1783,7 @@ export default function ReportsPage() {
                 Showing {filteredModalRoster.length} student(s) in this cohort
               </div>
               <Button variant="outline" size="sm" onClick={() => setSelectedCohortModal(null)}>
-                Close Dossier
+                Close Profile
               </Button>
             </div>
           </div>

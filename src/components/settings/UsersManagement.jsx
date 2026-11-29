@@ -30,7 +30,16 @@ import {
   updateUserPermissions,
   toggleUserActive,
   deleteUserAccount,
+  hasPermission,
+  effectivePermissions,
+  ROLE_INFO,
+  findMainOwnerId,
 } from '../../lib/authService';
+import { getStorageMode } from '../../lib/databaseAdapter';
+
+// Offline (school PC) logins use a username: an email typed here can never be checked without internet.
+const USES_USERNAME = getStorageMode() !== 'cloud';
+const USERNAME_RULE = /^[a-z0-9][a-z0-9._-]{2,29}$/;
 
 export default function UsersManagement({ currentUserProfile }) {
   const [users, setUsers] = useState([]);
@@ -55,7 +64,22 @@ export default function UsersManagement({ currentUserProfile }) {
   const [editedPermissions, setEditedPermissions] = useState({});
   const [isUpdatingPermissions, setIsUpdatingPermissions] = useState(false);
 
-  const isCallerOwner = currentUserProfile?.role === 'owner';
+  // The first owner (the person who set up the app) is the main owner: nobody can change or remove that login.
+  // Every other login is Admin or Moderator; an owner made by mistake can be changed or removed by the main owner.
+  const mainOwnerId = findMainOwnerId(users);
+  const isCallerMainOwner = Boolean(currentUserProfile?.id) && currentUserProfile.id === mainOwnerId;
+
+  // Checked while typing, so a wrong or repeated login is caught before it is saved
+  const loginId = newUserData.email.trim().toLowerCase();
+  const loginIdProblem = !loginId
+    ? (USES_USERNAME ? 'Enter a username.' : 'Enter an email.')
+    : USES_USERNAME && !USERNAME_RULE.test(loginId)
+    ? 'Username: 3 to 30 small letters or numbers (you may use . _ -), no spaces.'
+    : !USES_USERNAME && !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(loginId)
+    ? 'This is not a valid email address.'
+    : users.some((u) => (u.email || '').toLowerCase() === loginId)
+    ? `"${loginId}" is already used by another person. Choose another one.`
+    : null;
 
   // Get current session token (proactively refresh if expired or near expiry)
   const getAuthToken = async () => {
@@ -114,8 +138,12 @@ export default function UsersManagement({ currentUserProfile }) {
   const handleCreateUser = async (e) => {
     e.preventDefault();
     setModalError(null);
-    if (!newUserData.email || !newUserData.password) {
-      setModalError('Please provide both email and an initial password.');
+    if (loginIdProblem) {
+      setModalError(loginIdProblem);
+      return;
+    }
+    if (!newUserData.password) {
+      setModalError('Please enter a password.');
       return;
     }
     if (newUserData.password.length < 6) {
@@ -144,7 +172,7 @@ export default function UsersManagement({ currentUserProfile }) {
         showNotification(res.error || 'Failed to create user.', true);
       }
     } catch (err) {
-      setModalError(err.message || 'Error creating staff member.');
+      setModalError(err.message || 'Could not add this team member.');
       showNotification(err.message || 'Error creating user.', true);
     } finally {
       setIsCreating(false);
@@ -186,12 +214,7 @@ export default function UsersManagement({ currentUserProfile }) {
   // Handle Open Permissions Modal
   const openPermissionsModal = (user) => {
     setEditingUser(user);
-    const existing = user.permissions || {};
-    const initialized = {};
-    MODULE_PERMISSIONS.forEach((p) => {
-      initialized[p.key] = existing[p.key] !== undefined ? existing[p.key] : false;
-    });
-    setEditedPermissions(initialized);
+    setEditedPermissions(effectivePermissions(user));
   };
 
   // Handle Save Permissions
@@ -217,12 +240,11 @@ export default function UsersManagement({ currentUserProfile }) {
 
   // Handle Delete User
   const handleDeleteUser = async (user) => {
-    const isPrimary = (user.role || '').toLowerCase() === 'owner';
-    if (isPrimary) {
-      alert('The Institution Owner account is protected and cannot be deleted.');
+    if (user.id === mainOwnerId) {
+      alert('The main owner login cannot be deleted.');
       return;
     }
-    if (!window.confirm(`Are you sure you want to remove user ${user.email}? This action cannot be undone.`)) {
+    if (!window.confirm(`Remove the login of ${user.full_name || user.email}? They will not be able to log in any more.`)) {
       return;
     }
     try {
@@ -239,8 +261,11 @@ export default function UsersManagement({ currentUserProfile }) {
     }
   };
 
+  // Staff accounts are managed only by people with that permission
+  if (!hasPermission(currentUserProfile, 'manage_users')) return null;
+
   return (
-    <div className="erp-card" style={{ padding: '20px', marginTop: '24px' }}>
+    <div className="erp-card" style={{ padding: '20px' }}>
       <div
         style={{
           display: 'flex',
@@ -262,11 +287,11 @@ export default function UsersManagement({ currentUserProfile }) {
                 color: 'var(--navy-950)',
               }}
             >
-              Staff &amp; Role-Based Access Control
+              Team and Access
             </h2>
           </div>
           <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
-            Manage staff accounts, assign roles (Owner, Admin, Moderator), and configure granular permissions
+            Logins for your staff. Owner: everything. Admin: everything except this team list. Moderator: students, attendance and exam marks only.
           </p>
         </div>
 
@@ -338,8 +363,8 @@ export default function UsersManagement({ currentUserProfile }) {
         <table className="erp-table">
           <thead>
             <tr>
-              <th>Staff Member</th>
-              <th>System Role</th>
+              <th>Name and login</th>
+              <th>Role</th>
               <th>Status</th>
               <th>Permissions</th>
               <th style={{ textAlign: 'right' }}>Actions</th>
@@ -355,14 +380,17 @@ export default function UsersManagement({ currentUserProfile }) {
             ) : users.length === 0 ? (
               <tr>
                 <td colSpan={5} style={{ textAlign: 'center', padding: '30px', color: 'var(--text-muted)' }}>
-                  No staff members registered.
+                  No team members yet.
                 </td>
               </tr>
             ) : (
               users.map((u) => {
                 // The system owner account is permanently protected
-                const isPrimaryOwner = (u.role || '').toLowerCase() === 'owner';
-                const grantedPermsCount = Object.values(u.permissions || {}).filter(Boolean).length;
+                // Owners are protected, and nobody changes their own access (no locking yourself out or raising yourself)
+                const isMain = u.id === mainOwnerId;
+                const isSelf = u.id === currentUserProfile?.id;
+                const isPrimaryOwner = isMain || isSelf || (u.role === 'owner' && !isCallerMainOwner);
+                const grantedPermsCount = Object.values(effectivePermissions(u)).filter(Boolean).length;
 
                 return (
                   <tr key={u.id}>
@@ -393,7 +421,7 @@ export default function UsersManagement({ currentUserProfile }) {
                             letterSpacing: '0.02em',
                           }}
                         >
-                          <ShieldCheck size={12} /> Primary Owner (Full Access)
+                          <ShieldCheck size={12} /> {isMain ? 'Main owner (everything)' : u.role === 'owner' ? 'Owner' : u.role === 'admin' ? 'Admin' : 'Moderator'}{isSelf && !isMain ? ' (you)' : ''}
                         </span>
                       ) : (
                         <select
@@ -412,7 +440,7 @@ export default function UsersManagement({ currentUserProfile }) {
                         >
                           <option value="moderator" style={{ background: '#fff', color: '#000' }}>Moderator</option>
                           <option value="admin" style={{ background: '#fff', color: '#000' }}>Admin</option>
-                          {isCallerOwner && <option value="owner" style={{ background: '#fff', color: '#000' }}>Owner</option>}
+                          {u.role === 'owner' && <option value="owner" disabled style={{ background: '#fff', color: '#000' }}>Owner (change to Admin or Moderator)</option>}
                         </select>
                       )}
                     </td>
@@ -437,7 +465,7 @@ export default function UsersManagement({ currentUserProfile }) {
                     <td>
                       {isPrimaryOwner ? (
                         <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontStyle: 'italic' }}>
-                          All 13 Modules Granted
+                          {u.role === 'owner' ? 'Everything' : `${grantedPermsCount} of ${MODULE_PERMISSIONS.length} allowed`}
                         </span>
                       ) : (
                         <button
@@ -456,7 +484,7 @@ export default function UsersManagement({ currentUserProfile }) {
                             cursor: 'pointer',
                           }}
                         >
-                          <Edit2 size={11} /> {grantedPermsCount} of 13 Allowed
+                          <Edit2 size={11} /> {grantedPermsCount} of {MODULE_PERMISSIONS.length} allowed
                         </button>
                       )}
                     </td>
@@ -471,7 +499,7 @@ export default function UsersManagement({ currentUserProfile }) {
                             padding: '4px 8px',
                           }}
                         >
-                          Protected Account
+                          {isMain ? 'Protected' : isSelf ? 'Your login' : 'Only the main owner can change this'}
                         </span>
                       ) : (
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
@@ -521,8 +549,8 @@ export default function UsersManagement({ currentUserProfile }) {
       <Modal
         isOpen={isAddModalOpen}
         onClose={() => setIsAddModalOpen(false)}
-        title="Add New Staff Member"
-        description="Create an account with role-based access for your tuition academy team"
+        title="Add Team Member"
+        description="They log in on this computer with this username and password"
       >
         <form onSubmit={handleCreateUser} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
           <Input
@@ -533,17 +561,25 @@ export default function UsersManagement({ currentUserProfile }) {
             required
           />
 
-          <Input
-            label="Email Address"
-            type="email"
-            placeholder="e.g. rahul@sms.edu"
-            value={newUserData.email}
-            onChange={(e) => setNewUserData({ ...newUserData, email: e.target.value })}
-            required
-          />
+          <div>
+            <Input
+              label={USES_USERNAME ? 'Username (used to log in)' : 'Email (used to log in)'}
+              type={USES_USERNAME ? 'text' : 'email'}
+              placeholder={USES_USERNAME ? 'e.g. rahul' : 'e.g. rahul@school.com'}
+              value={newUserData.email}
+              onChange={(e) => setNewUserData({ ...newUserData, email: USES_USERNAME ? e.target.value.toLowerCase().replace(/\s/g, '') : e.target.value })}
+              autoComplete="off"
+              required
+            />
+            {loginId && (
+              <div style={{ fontSize: '12px', marginTop: '-6px', fontWeight: 600, color: loginIdProblem ? 'var(--status-absent)' : 'var(--status-present)' }}>
+                {loginIdProblem || `✓ "${loginId}" is free to use`}
+              </div>
+            )}
+          </div>
 
           <Input
-            label="Initial Password"
+            label="Password"
             type="password"
             placeholder="Minimum 6 characters"
             value={newUserData.password}
@@ -561,7 +597,7 @@ export default function UsersManagement({ currentUserProfile }) {
                 marginBottom: '4px',
               }}
             >
-              System Role
+              Role
             </label>
             <select
               value={newUserData.role}
@@ -576,10 +612,12 @@ export default function UsersManagement({ currentUserProfile }) {
                 color: 'var(--navy-950)',
               }}
             >
-              <option value="moderator">Moderator (Attendance &amp; Roll Call Marking)</option>
-              <option value="admin">Admin (Operational Management &amp; Batches)</option>
-              {isCallerOwner && <option value="owner">Owner (Full System Administration)</option>}
+              <option value="moderator">Moderator</option>
+              <option value="admin">Admin</option>
             </select>
+            <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>
+              {ROLE_INFO[newUserData.role]}. You can give or take away single permissions after adding.
+            </div>
           </div>
 
           {modalError && (
@@ -616,9 +654,9 @@ export default function UsersManagement({ currentUserProfile }) {
               variant="primary"
               size="sm"
               type="submit"
-              disabled={isCreating}
+              disabled={isCreating || Boolean(loginIdProblem)}
             >
-              {isCreating ? 'Creating Account...' : 'Create Staff Member'}
+              {isCreating ? 'Adding...' : 'Add Team Member'}
             </Button>
           </div>
         </form>
@@ -628,8 +666,8 @@ export default function UsersManagement({ currentUserProfile }) {
       <Modal
         isOpen={Boolean(editingUser)}
         onClose={() => setEditingUser(null)}
-        title={`Edit Permissions: ${editingUser?.full_name || editingUser?.email}`}
-        description="Toggle specific module privileges for this staff member"
+        title={`What can ${editingUser?.full_name || editingUser?.email} do?`}
+        description="Tick what this person may do. Everything not ticked is hidden from them."
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
           <div

@@ -1,4 +1,6 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, lazy, Suspense } from 'react';
+import { useCan } from '../lib/permissions';
+const ParentsPage = lazy(() => import('./ParentsPage'));
 import {
   Plus,
   Eye,
@@ -33,7 +35,8 @@ import BulkImportModal from '../components/importer/BulkImportModal';
 import MasterImportModal from '../components/importer/MasterImportModal';
 import StudentAcademicDossier from '../components/students/StudentAcademicDossier';
 import Pagination from '../components/common/Pagination';
-import { computeFeeStatus, getStandardCoursePolicy } from '../lib/feeService';
+import { computeFeeStatus, setStudentTotalFee } from '../lib/feeService';
+import { todayLocal } from '../lib/dateUtils';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { exportStudentsToExcel, exportStudentsToCSV } from '../lib/studentExporter';
 import { getStoredAcademySettings } from '../lib/academySettings';
@@ -44,9 +47,36 @@ import {
 } from '../lib/licenseService';
 
 /**
- * Students Directory Page — Connected directly to Supabase PostgreSQL
+ * Students and their parents in one place: two tabs on the same page.
  */
-export default function StudentsPage({ onRefreshCounts }) {
+export default function StudentsPage({ initialTab = 'students', onRefreshCounts, onSendNotice }) {
+  const can = useCan();
+  const [tab, setTab] = useState(initialTab === 'parents' && can('manage_parents') ? 'parents' : 'students');
+  return (
+    <div>
+      {can('manage_parents') && (
+        <div className="page-tabs" role="tablist">
+          <button type="button" role="tab" aria-selected={tab === 'students'} className={tab === 'students' ? 'active' : ''} onClick={() => setTab('students')}>
+            Students
+          </button>
+          <button type="button" role="tab" aria-selected={tab === 'parents'} className={tab === 'parents' ? 'active' : ''} onClick={() => setTab('parents')}>
+            Parents, Telegram invites and alerts
+          </button>
+        </div>
+      )}
+      {tab === 'parents' ? (
+        <Suspense fallback={null}>
+          <ParentsPage onSendNotice={onSendNotice} onRefreshCounts={onRefreshCounts} />
+        </Suspense>
+      ) : (
+        <StudentsList onRefreshCounts={onRefreshCounts} />
+      )}
+    </div>
+  );
+}
+
+function StudentsList({ onRefreshCounts }) {
+  const can = useCan();
   // Supabase Data State
   const [students, setStudents] = useState([]);
   const [courses, setCourses] = useState([]);
@@ -90,10 +120,11 @@ export default function StudentsPage({ onRefreshCounts }) {
     batch_id: '',
     phone: '',
     email: '',
-    gender: 'Male',
+    gender: '', // never assume: an untouched box must not become a fact in the school's records
     dob: '',
-    enrollment_date: new Date().toISOString().split('T')[0],
-    blood_group: 'O+',
+    enrollment_date: todayLocal(),
+    blood_group: '',
+    tuition_fee: '',
     status: 'active',
     address: '',
     guardian_mode: 'existing',
@@ -111,8 +142,7 @@ export default function StudentsPage({ onRefreshCounts }) {
 
   // Helper to compute student tuition fee details and status
   const getStudentFeeInfo = (student) => {
-    const policy = getStandardCoursePolicy(student?.courses);
-    const total = Number(student?.tuition_fee) || policy.total;
+    const total = Number(student?.tuition_fee) || 0; // 0 = the school has not set this student's fee
     const paid = Number(student?.fee_paid) || 0;
     const dueDate = student?.fee_due_date || null;
     const computed = computeFeeStatus(total, paid, [], dueDate);
@@ -122,6 +152,7 @@ export default function StudentsPage({ onRefreshCounts }) {
       pending: Math.max(0, total - paid),
       dueDate,
       ...computed,
+      ...(total ? {} : { label: 'Fee Not Set' }),
     };
   };
 
@@ -249,7 +280,7 @@ export default function StudentsPage({ onRefreshCounts }) {
       const starterBatches = [
         {
           course_id: bcaCourse.id,
-          name: 'FY-BCA Morning Batch A',
+          name: 'FY-BCA Morning Class A',
           code: 'FYBCA-A',
           timing: '07:30 AM – 11:30 AM',
           classroom: 'Lab Alpha (Room 201)',
@@ -257,7 +288,7 @@ export default function StudentsPage({ onRefreshCounts }) {
         },
         {
           course_id: sciCourse.id,
-          name: '11th Science Morning Batch S1',
+          name: '11th Science Morning Class S1',
           code: '11SCI-S1',
           timing: '08:00 AM – 12:00 PM',
           classroom: 'Lecture Hall 1',
@@ -268,10 +299,10 @@ export default function StudentsPage({ onRefreshCounts }) {
       const { data, error: insertErr } = await supabase.from('batches').insert(starterBatches).select();
       if (insertErr) throw insertErr;
 
-      showToast('Starter batches created successfully!');
+      showToast('Starter classes created successfully!');
       await fetchData();
     } catch (err) {
-      alert('Failed to initialize batches: ' + err.message);
+      alert('Failed to initialize classes: ' + err.message);
     } finally {
       setIsSubmitting(false);
     }
@@ -399,10 +430,11 @@ export default function StudentsPage({ onRefreshCounts }) {
       batch_id: student.batch_id || (batches[0]?.id || ''),
       phone: student.phone || '',
       email: student.email || '',
-      gender: student.gender || 'Male',
+      gender: student.gender || '',
       dob: student.dob || '',
-      enrollment_date: student.enrollment_date || new Date().toISOString().split('T')[0],
-      blood_group: student.blood_group || 'O+',
+      enrollment_date: student.enrollment_date || todayLocal(),
+      blood_group: student.blood_group || '',
+      tuition_fee: student.tuition_fee ? String(student.tuition_fee) : '',
       status: student.status || 'active',
       address: student.address || '',
     });
@@ -427,21 +459,71 @@ export default function StudentsPage({ onRefreshCounts }) {
       return;
     }
     if (!formData.batch_id) {
-      setModalError('Please select a batch.');
+      setModalError('Please select a class.');
       return;
     }
 
     if (!studentToEdit) {
       if (formData.guardian_mode === 'existing') {
         if (!formData.guardian_id) {
-          setModalError('Please select a guardian to link with this student.');
+          setModalError('Please select a parent to link with this student.');
           return;
         }
       } else {
         if (!formData.guardian_name.trim() || !formData.guardian_phone.trim()) {
-          setModalError('Guardian full name and contact phone number are required.');
+          setModalError('Parent full name and contact phone number are required.');
           return;
         }
+      }
+    }
+
+    // Catch typing mistakes before anything is saved
+    const digits = (v) => String(v || '').replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, '');
+    const badPhone = (v) => String(v || '').trim() !== '' && digits(v).length !== 10;
+    if (badPhone(formData.phone)) {
+      setModalError('Student phone number must have 10 digits (or leave it empty).');
+      return;
+    }
+    if (!studentToEdit && formData.guardian_mode !== 'existing' && badPhone(formData.guardian_phone)) {
+      setModalError('Parent phone number must have 10 digits. It is used for WhatsApp and Telegram.');
+      return;
+    }
+    if (formData.email.trim() && !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(formData.email.trim())) {
+      setModalError('This email address is not valid (or leave it empty).');
+      return;
+    }
+    const today = todayLocal();
+    if (formData.dob && formData.dob >= today) {
+      setModalError('Date of birth cannot be today or in the future.');
+      return;
+    }
+    if (formData.dob && formData.dob < `${Number(today.slice(0, 4)) - 60}-01-01`) {
+      setModalError('Please check the date of birth: the year looks wrong.');
+      return;
+    }
+    if (formData.enrollment_date && formData.enrollment_date > today) {
+      setModalError('Admission date cannot be in the future.');
+      return;
+    }
+    if (Number(formData.tuition_fee) < 0) {
+      setModalError('Fee cannot be less than zero.');
+      return;
+    }
+    const roll = String(formData.roll_no ?? '').trim();
+    const sameRoll = roll && students.find((x) => x.id !== studentToEdit?.id && x.batch_id === formData.batch_id && String(x.roll_no ?? '').trim() === roll);
+    if (sameRoll) {
+      setModalError(`Roll number ${roll} is already given to ${sameRoll.full_name} in this class. Use another roll number.`);
+      return;
+    }
+    // Same parent phone already saved: brothers and sisters should share one parent, not two copies
+    let guardianMode = formData.guardian_mode;
+    let guardianId = formData.guardian_id;
+    if (!studentToEdit && guardianMode !== 'existing') {
+      const existing = parents.find((x) => digits(x.phone) === digits(formData.guardian_phone));
+      if (existing) {
+        if (!confirm(`${existing.full_name} is already saved with phone ${existing.phone}.\n\nPress OK to link this student to ${existing.full_name} (recommended for brothers and sisters).\nPress Cancel to go back and check the number.`)) return;
+        guardianMode = 'existing';
+        guardianId = existing.id;
       }
     }
 
@@ -449,13 +531,13 @@ export default function StudentsPage({ onRefreshCounts }) {
 
     try {
       const payload = {
-        full_name: formData.full_name.trim(),
+        full_name: formData.full_name.trim().replace(/\s+/g, ' '),
         admission_no: formData.admission_no.trim(),
         roll_no: formData.roll_no != null ? String(formData.roll_no).trim() || null : null,
         course_id: formData.course_id,
         batch_id: formData.batch_id,
-        phone: formData.phone.trim() || null,
-        email: formData.email.trim() || null,
+        phone: formData.phone.trim() ? digits(formData.phone) : null,
+        email: formData.email.trim().toLowerCase() || null,
         gender: formData.gender,
         dob: formData.dob || null,
         enrollment_date: formData.enrollment_date || new Date().toISOString().split('T')[0],
@@ -463,6 +545,12 @@ export default function StudentsPage({ onRefreshCounts }) {
         status: formData.status,
         address: formData.address.trim() || null,
       };
+
+      // Two students with one admission number would share attendance marks
+      const admission = payload.admission_no.toLowerCase();
+      if (students.some((s) => s.id !== studentToEdit?.id && String(s.admission_no || '').trim().toLowerCase() === admission)) {
+        throw new Error('A student with this Admission Number already exists. Please use a unique ID.');
+      }
 
       if (studentToEdit) {
         // UPDATE existing student in Supabase
@@ -472,6 +560,9 @@ export default function StudentsPage({ onRefreshCounts }) {
           .eq('id', studentToEdit.id);
 
         if (updateErr) throw updateErr;
+        if (Number(formData.tuition_fee || 0) !== Number(studentToEdit.tuition_fee || 0)) {
+          await setStudentTotalFee(studentToEdit.id, formData.tuition_fee);
+        }
 
         showToast(`Student record for ${payload.full_name} updated successfully!`);
         setStudentToEdit(null);
@@ -492,15 +583,16 @@ export default function StudentsPage({ onRefreshCounts }) {
           .single();
 
         if (insertErr) throw insertErr;
+        if (newStudent && Number(formData.tuition_fee) > 0) await setStudentTotalFee(newStudent.id, formData.tuition_fee);
 
         // Associate Guardian in parent_students
-        let parentId = formData.guardian_id;
-        if (formData.guardian_mode === 'new') {
+        let parentId = guardianId;
+        if (guardianMode === 'new') {
           const { data: newParent, error: pErr } = await supabase
             .from('parents')
             .insert([{
               full_name: formData.guardian_name.trim(),
-              phone: formData.guardian_phone.trim(),
+              phone: digits(formData.guardian_phone),
               relationship: formData.guardian_relationship || 'Father',
               preferred_notification_channel: 'telegram',
             }])
@@ -527,7 +619,7 @@ export default function StudentsPage({ onRefreshCounts }) {
           }
         }
 
-        showToast(`Student ${payload.full_name} enrolled and linked with guardian!`);
+        showToast(`Student ${payload.full_name} enrolled and linked with parent!`);
         setIsAddModalOpen(false);
       }
 
@@ -647,7 +739,7 @@ export default function StudentsPage({ onRefreshCounts }) {
           </Button>
 
           {/* Export Directory Dropdown */}
-          <div id="export-directory-container" style={{ position: 'relative' }}>
+          {can('export_data') && <div id="export-directory-container" style={{ position: 'relative' }}>
             <Button
               variant="outline"
               size="md"
@@ -747,10 +839,10 @@ export default function StudentsPage({ onRefreshCounts }) {
                 </button>
               </div>
             )}
-          </div>
+          </div>}
 
           {/* Import Dropdown Menu */}
-          <div style={{ position: 'relative' }}>
+          {can('import_data') && <div style={{ position: 'relative' }}>
             <Button
               variant="outline"
               size="md"
@@ -855,16 +947,18 @@ export default function StudentsPage({ onRefreshCounts }) {
                 </button>
               </div>
             )}
-          </div>
+          </div>}
 
-          <Button
-            variant="primary"
-            size="md"
-            icon={Plus}
-            onClick={handleOpenAdd}
-          >
-            Add Student
-          </Button>
+          {can('edit_students') && (
+            <Button
+              variant="primary"
+              size="md"
+              icon={Plus}
+              onClick={handleOpenAdd}
+            >
+              Add Student
+            </Button>
+          )}
         </div>
       </div>
 
@@ -931,7 +1025,7 @@ export default function StudentsPage({ onRefreshCounts }) {
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', color: '#92400e' }}>
             <Layers size={18} />
             <span>
-              <strong>Note:</strong> No class has been created yet. Students require an assigned batch.
+              <strong>Note:</strong> No class has been created yet. Students require an assigned class.
             </span>
           </div>
           <Button
@@ -940,7 +1034,7 @@ export default function StudentsPage({ onRefreshCounts }) {
             onClick={handleInitializeDefaultBatches}
             disabled={isSubmitting}
           >
-            {isSubmitting ? 'Creating...' : 'Initialize Starter Batches'}
+            {isSubmitting ? 'Creating...' : 'Initialize Starter Classes'}
           </Button>
         </div>
       )}
@@ -1001,7 +1095,7 @@ export default function StudentsPage({ onRefreshCounts }) {
             }}
             className="form-select"
           >
-            <option value="All">All Batches</option>
+            <option value="All">All Classes</option>
             {batches.map((b) => (
               <option key={b.id} value={b.id}>
                 {b.code} — {b.name}
@@ -1059,7 +1153,7 @@ export default function StudentsPage({ onRefreshCounts }) {
               <tr>
                 <th style={{ width: '130px' }}>Admission No.</th>
                 <th>Name</th>
-                <th>Batch</th>
+                <th>Class</th>
                 <th>Phone</th>
                 <th>Fee Status</th>
                 <th>Status</th>
@@ -1088,7 +1182,7 @@ export default function StudentsPage({ onRefreshCounts }) {
                         ? 'Your student registry is currently empty. Click below to add your first student record.'
                         : 'Try adjusting your search keyword or clearing the filters.'}
                     </div>
-                    {students.length === 0 && (
+                    {students.length === 0 && can('edit_students') && (
                       <Button variant="primary" size="sm" icon={Plus} onClick={handleOpenAdd}>
                         Add Student
                       </Button>
@@ -1115,7 +1209,7 @@ export default function StudentsPage({ onRefreshCounts }) {
                     </td>
                     <td>
                       <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--navy-800)' }}>
-                        {student.batches?.name || 'Unassigned Batch'}
+                        {student.batches?.name || 'Unassigned Class'}
                       </div>
                       {student.courses?.code && (
                         <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
@@ -1167,28 +1261,32 @@ export default function StudentsPage({ onRefreshCounts }) {
                           size="sm"
                           icon={Eye}
                           onClick={() => setActiveViewStudent(student)}
-                          title="View Profile Dossier"
+                          title="View Profile Profile"
                         >
                           View
                         </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          icon={Edit}
-                          onClick={() => handleOpenEdit(student)}
-                          title="Edit Student"
-                        >
-                          Edit
-                        </Button>
-                        <Button
-                          variant="danger"
-                          size="sm"
-                          icon={Trash2}
-                          onClick={() => setStudentToDelete(student)}
-                          title="Delete Student"
-                        >
-                          Delete
-                        </Button>
+                        {can('edit_students') && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            icon={Edit}
+                            onClick={() => handleOpenEdit(student)}
+                            title="Edit Student"
+                          >
+                            Edit
+                          </Button>
+                        )}
+                        {can('delete_students') && (
+                          <Button
+                            variant="danger"
+                            size="sm"
+                            icon={Trash2}
+                            onClick={() => setStudentToDelete(student)}
+                            title="Delete Student"
+                          >
+                            Delete
+                          </Button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -1362,7 +1460,7 @@ export default function StudentsPage({ onRefreshCounts }) {
               />
 
               <Select
-                label="Assigned Cohort Batch"
+                label="Assigned Class"
                 value={formData.batch_id}
                 onChange={(e) => setFormData({ ...formData, batch_id: e.target.value })}
                 options={
@@ -1376,7 +1474,7 @@ export default function StudentsPage({ onRefreshCounts }) {
                         label: `${b.code} — ${b.name}`,
                       }))
                 }
-                placeholder={batches.length === 0 ? 'No batches available' : 'Select Batch...'}
+                placeholder={batches.length === 0 ? 'No classes available' : 'Select Class...'}
                 required
               />
 
@@ -1437,6 +1535,16 @@ export default function StudentsPage({ onRefreshCounts }) {
             </div>
           </div>
 
+          <Input
+            label="Total Course Fee for this Year (₹)"
+            type="number"
+            min="0"
+            value={formData.tuition_fee}
+            onChange={(e) => setFormData({ ...formData, tuition_fee: e.target.value })}
+            placeholder="e.g. 25000"
+            helperText="Optional here; it can also be entered when the first payment is recorded"
+          />
+
           {/* Section: Guardian & Emergency Contact (Mandatory) */}
           {!studentToEdit && (
             <div>
@@ -1474,7 +1582,7 @@ export default function StudentsPage({ onRefreshCounts }) {
                       fontWeight: 600,
                     }}
                   >
-                    Select Existing Guardian
+                    Select Existing Parent
                   </button>
                   <button
                     type="button"
@@ -1491,34 +1599,34 @@ export default function StudentsPage({ onRefreshCounts }) {
                       fontWeight: 600,
                     }}
                   >
-                    + Add New Guardian
+                    + Add New Parent
                   </button>
                 </div>
               </div>
 
               {formData.guardian_mode === 'existing' ? (
                 <Select
-                  label="Select Registered Guardian *"
+                  label="Select Registered Parent *"
                   value={formData.guardian_id}
                   onChange={(e) => setFormData({ ...formData, guardian_id: e.target.value })}
                   options={parents.map((p) => ({
                     value: p.id,
                     label: `${p.full_name} (${p.phone || 'No phone'}) — ${p.relationship || 'Guardian'}`,
                   }))}
-                  placeholder={parents.length === 0 ? 'No guardians registered yet (click + Add New Guardian above)' : 'Choose a registered guardian...'}
+                  placeholder={parents.length === 0 ? 'No parents registered yet (click + Add New Parent above)' : 'Choose a registered parent...'}
                   required
                 />
               ) : (
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
                   <Input
-                    label="Guardian Full Name *"
+                    label="Parent Full Name *"
                     value={formData.guardian_name}
                     onChange={(e) => setFormData({ ...formData, guardian_name: e.target.value })}
                     placeholder="e.g. Ramesh Patel"
                     required
                   />
                   <Input
-                    label="Guardian Phone Number *"
+                    label="Parent Phone Number *"
                     value={formData.guardian_phone}
                     onChange={(e) => setFormData({ ...formData, guardian_phone: e.target.value })}
                     placeholder="+91 98765 43210"

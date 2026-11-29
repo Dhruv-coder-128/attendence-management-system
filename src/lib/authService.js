@@ -4,23 +4,66 @@ import { getStoredAcademySettings } from './academySettings.js';
 import { hashPassword } from './localPassword.js';
 
 /**
- * Standard Granular Permission Keys & Human-Readable Labels
+ * What each permission allows. The labels are shown to the owner in Settings → Team.
  */
 export const MODULE_PERMISSIONS = [
-  { key: 'view_students', label: 'View Students', module: 'Students', desc: 'Browse student list and view dossiers' },
-  { key: 'edit_students', label: 'Edit Students', module: 'Students', desc: 'Add new students and update profiles' },
-  { key: 'delete_students', label: 'Delete Students', module: 'Students', desc: 'Remove student records from the database' },
-  { key: 'view_attendance', label: 'View Attendance', module: 'Attendance', desc: 'Inspect daily registers and batch calendars' },
-  { key: 'mark_attendance', label: 'Mark Attendance', module: 'Attendance', desc: 'Take roll call and update attendance statuses' },
-  { key: 'manage_batches', label: 'Manage Batches', module: 'Batches', desc: 'Create, edit, and organize batches and courses' },
-  { key: 'manage_parents', label: 'Manage Parents', module: 'Parents', desc: 'Link guardians and issue Telegram invites' },
-  { key: 'manage_fees', label: 'Manage Fees', module: 'Fees', desc: 'Track fee balances, record payments, and send reminders' },
-  { key: 'manage_exams', label: 'Manage Exams', module: 'Exams', desc: 'Set up exams, input marks, and print report cards' },
-  { key: 'send_notifications', label: 'Send Notifications', module: 'Telegram', desc: 'Broadcast alerts and session notices' },
-  { key: 'export_data', label: 'Export Data', module: 'System', desc: 'Download CSV and Excel roll sheets and logs' },
-  { key: 'manage_users', label: 'Manage Users', module: 'Settings', desc: 'Manage staff accounts and permissions' },
-  { key: 'manage_settings', label: 'System Settings', module: 'Settings', desc: 'Configure institute profile and gateway' },
+  { key: 'view_students', label: 'See students', module: 'Students', desc: 'Open the student list and student profiles' },
+  { key: 'edit_students', label: 'Add and edit students', module: 'Students', desc: 'Add new students and change their details' },
+  { key: 'delete_students', label: 'Delete students', module: 'Students', desc: 'Remove students for good' },
+  { key: 'manage_parents', label: 'Parents', module: 'Students', desc: 'Add parents, link them to students and send Telegram invites' },
+  { key: 'view_attendance', label: 'See attendance', module: 'Attendance', desc: 'Open the daily and monthly attendance' },
+  { key: 'mark_attendance', label: 'Take attendance', module: 'Attendance', desc: 'Mark students present, late or absent, and set holidays' },
+  { key: 'manage_batches', label: 'Classes', module: 'Classes', desc: 'Create, edit and delete classes' },
+  { key: 'manage_fees', label: 'Fees', module: 'Fees', desc: 'Set fees, record payments and print receipts' },
+  { key: 'manage_exams', label: 'Exams and marks', module: 'Exams', desc: 'Create exams, enter marks and print report cards' },
+  { key: 'send_notifications', label: 'Send messages', module: 'Messages', desc: 'Send notices and results to parents' },
+  { key: 'view_reports', label: 'Reports', module: 'Reports', desc: 'Open the reports page' },
+  { key: 'import_data', label: 'Import from Excel', module: 'Import', desc: 'Add many students at once from an Excel file' },
+  { key: 'export_data', label: 'Download files', module: 'Files', desc: 'Download Excel, CSV and PDF lists' },
+  { key: 'manage_settings', label: 'Settings', module: 'Settings', desc: 'Change school details, backup and message settings' },
+  { key: 'manage_users', label: 'Team and access', module: 'Settings', desc: 'Add staff logins and change what they can do' },
 ];
+
+const ALL = (value) => Object.fromEntries(MODULE_PERMISSIONS.map((p) => [p.key, value]));
+
+/**
+ * What each role can do until the owner changes it for one person.
+ * Owner: everything, always. Admin: everything except managing the team.
+ * Moderator: teaching work only (students, attendance, exam marks).
+ */
+export const ROLE_DEFAULTS = {
+  owner: ALL(true),
+  admin: { ...ALL(true), manage_users: false },
+  moderator: { ...ALL(false), view_students: true, view_attendance: true, mark_attendance: true, manage_exams: true },
+};
+
+export const ROLE_INFO = {
+  owner: 'Can do everything',
+  admin: 'Everything except adding or changing team logins',
+  moderator: 'Only students list, attendance and exam marks',
+};
+
+/** The permissions a person really has: role defaults, plus the owner's changes for that person. */
+export function effectivePermissions(profile) {
+  const role = ROLE_DEFAULTS[profile?.role] ? profile.role : 'moderator';
+  if (role === 'owner') return ROLE_DEFAULTS.owner;
+  return profile?.permissions_custom ? { ...ROLE_DEFAULTS[role], ...profile.permissions } : { ...ROLE_DEFAULTS[role] };
+}
+
+/** The first owner login ever made (the person who set up the app). It can never be changed or removed. */
+export function findMainOwnerId(users = []) {
+  const owners = users.filter((u) => u.role === 'owner' && u.id !== 'owner-session');
+  owners.sort((a, b) => String(a.created_at || '9').localeCompare(String(b.created_at || '9')) || String(a.id).localeCompare(String(b.id)));
+  return owners[0]?.id || null;
+}
+
+/** Refuses changes that would touch the main owner or create a second owner (checked again here, not only on screen). */
+async function guardTeamChange(userId, newRole) {
+  if (newRole === 'owner') return 'Only the first login is the owner. Choose Admin or Moderator.';
+  const { data } = await supabase.from('user_profiles').select('id, role, created_at');
+  if (userId === findMainOwnerId(data || [])) return 'The main owner login cannot be changed or removed.';
+  return null;
+}
 
 export function getActiveOwnerIdentity() {
   const academy = getStoredAcademySettings();
@@ -32,55 +75,14 @@ export function getActiveOwnerIdentity() {
 
 export const OWNER_EMAIL = 'admin@institution.edu';
 
-/**
- * Standard Granular Permission Presets
- */
-export function getModeratorPermissions(custom = {}) {
-  return {
-    view_students: true,
-    edit_students: true,
-    delete_students: false,
-    view_attendance: true,
-    mark_attendance: true,
-    manage_batches: true,
-    manage_fees: true,
-    manage_exams: true,
-    manage_parents: true,
-    send_notifications: true,
-    export_data: true,
-    manage_users: false,
-    manage_settings: true,
-    ...custom,
-  };
-}
-
-export function getAdminPermissions(custom = {}) {
-  return {
-    view_students: true,
-    edit_students: true,
-    delete_students: false,
-    view_attendance: true,
-    mark_attendance: true,
-    manage_batches: true,
-    manage_fees: true,
-    manage_exams: true,
-    manage_parents: true,
-    send_notifications: true,
-    export_data: true,
-    manage_users: true,
-    manage_settings: true,
-    ...custom,
-  };
-}
+export const getModeratorPermissions = () => ({ ...ROLE_DEFAULTS.moderator });
+export const getAdminPermissions = () => ({ ...ROLE_DEFAULTS.admin });
 
 /**
  * Fallback Owner Profile (Restricted strictly to verified system owner)
  */
 export function getFallbackOwnerProfile(user) {
-  const allPerms = {};
-  MODULE_PERMISSIONS.forEach((p) => {
-    allPerms[p.key] = true;
-  });
+  const allPerms = ALL(true);
 
   return {
     id: user?.id || 'owner-session',
@@ -103,6 +105,7 @@ export function getFallbackStaffProfile(user, role = 'moderator', permissions = 
     full_name: user?.user_metadata?.full_name || user?.email?.split('@')[0] || 'Staff Member',
     role: cleanRole,
     permissions: permissions || (cleanRole === 'owner' ? getFallbackOwnerProfile(user).permissions : (cleanRole === 'admin' ? getAdminPermissions() : getModeratorPermissions())),
+    permissions_custom: Boolean(user?.app_metadata?.permissions_custom),
     is_active: user?.app_metadata?.is_active ?? true,
   };
 }
@@ -133,12 +136,8 @@ export async function fetchUserProfile(user) {
 
     // 1. If database profile exists, use it directly (guaranteeing full permissions for owner)
     if (!error && profile) {
-      if (profile.role === 'owner' || isExplicitOwner) {
-        profile.role = 'owner';
-        profile.permissions = getFallbackOwnerProfile(user).permissions;
-      } else if (!profile.permissions || Object.keys(profile.permissions).length === 0) {
-        profile.permissions = profile.role === 'admin' ? getAdminPermissions() : getModeratorPermissions();
-      }
+      if (isExplicitOwner) profile.role = 'owner';
+      profile.permissions = effectivePermissions(profile);
       return profile;
     }
 
@@ -158,14 +157,13 @@ export async function fetchUserProfile(user) {
 }
 
 /**
- * Checks if a profile has permission to perform an action or view a section
+ * Checks if a profile may do something. No profile yet (still loading) means no.
  */
 export function hasPermission(profile, permissionKey) {
-  if (!profile) return true; // Safe fallback
-  if (profile.role === 'owner' || profile.role === 'admin') return true; // Owners and Admins have unconditional full access
   if (!permissionKey) return true;
-  if (!profile.permissions) return true;
-  return profile.permissions[permissionKey] !== false;
+  if (!profile) return false;
+  if (profile.is_active === false) return false;
+  return effectivePermissions(profile)[permissionKey] === true;
 }
 
 /**
@@ -282,17 +280,22 @@ export async function createUserAccount(token, payload) {
   // Direct database creation
   try {
     const cleanEmail = (payload.email || '').trim().toLowerCase();
+    if (!cleanEmail) return { ok: false, error: 'Enter a username.' };
+    const { data: existing } = await supabase.from('user_profiles').select('id, email');
+    if ((existing || []).some((u) => (u.email || '').toLowerCase() === cleanEmail)) {
+      return { ok: false, error: `The username "${cleanEmail}" is already used. Choose another one.` };
+    }
     const newId = 'usr_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-    const permissions =
-      payload.permissions ||
-      (payload.role === 'admin' ? getAdminPermissions() : getModeratorPermissions());
+    const role = payload.role === 'admin' ? 'admin' : 'moderator'; // only the first login is the owner
+    const permissions = { ...ROLE_DEFAULTS[role] };
 
     const newUser = {
       id: newId,
       email: cleanEmail,
       full_name: payload.full_name || cleanEmail.split('@')[0],
-      role: payload.role || 'moderator',
+      role,
       permissions,
+      permissions_custom: false,
       is_active: true,
       // Offline accounts are checked locally, so they need a hash. Cloud accounts use Supabase Auth.
       password_hash: getStorageMode() !== 'cloud' && payload.password ? await hashPassword(payload.password) : undefined,
@@ -304,7 +307,7 @@ export async function createUserAccount(token, payload) {
     if (error) {
       return { ok: false, error: error.message || 'Failed to insert user profile.' };
     }
-    return { ok: true, message: 'Staff member account created successfully.', user: newUser };
+    return { ok: true, message: 'Team member added. They can log in now.', user: newUser };
   } catch (err) {
     return { ok: false, error: err.message || 'Error creating user profile.' };
   }
@@ -331,9 +334,12 @@ export async function updateUserRole(token, userId, newRole) {
   }
 
   try {
+    const refused = await guardTeamChange(userId, newRole);
+    if (refused) return { ok: false, error: refused };
     const { error } = await supabase
       .from('user_profiles')
-      .update({ role: newRole, updated_at: new Date().toISOString() })
+      // A new role starts from that role's normal permissions
+      .update({ role: newRole, permissions: { ...(ROLE_DEFAULTS[newRole] || ROLE_DEFAULTS.moderator) }, permissions_custom: false, updated_at: new Date().toISOString() })
       .eq('id', userId);
 
     if (error) return { ok: false, error: error.message };
@@ -366,7 +372,7 @@ export async function updateUserPermissions(token, userId, permissions) {
   try {
     const { error } = await supabase
       .from('user_profiles')
-      .update({ permissions, updated_at: new Date().toISOString() })
+      .update({ permissions, permissions_custom: true, updated_at: new Date().toISOString() })
       .eq('id', userId);
 
     if (error) return { ok: false, error: error.message };
@@ -397,6 +403,8 @@ export async function toggleUserActive(token, userId, isActive) {
   }
 
   try {
+    const refused = await guardTeamChange(userId);
+    if (refused) return { ok: false, error: refused };
     const { error } = await supabase
       .from('user_profiles')
       .update({ is_active: isActive, updated_at: new Date().toISOString() })
@@ -430,6 +438,8 @@ export async function deleteUserAccount(token, userId) {
   }
 
   try {
+    const refused = await guardTeamChange(userId);
+    if (refused) return { ok: false, error: refused };
     const { error } = await supabase.from('user_profiles').delete().eq('id', userId);
     if (error) return { ok: false, error: error.message };
     return { ok: true, message: 'Staff account removed successfully.' };

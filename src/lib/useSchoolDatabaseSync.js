@@ -4,6 +4,8 @@ import { supabase } from './supabase.js';
 import { isTauriDesktop } from './licenseService.js';
 
 import { todayLocal } from './dateUtils';
+import { getHolidays, HOLIDAYS_EVENT } from './holidays';
+import { getStoredAcademySettings, DEFAULT_ACADEMY_SETTINGS } from './academySettings';
 let cachedHubUrl = 'http://127.0.0.1:5173';
 let cachedHubToken = '';
 let cachedResolvedHub = null;
@@ -175,6 +177,11 @@ export function useSchoolDatabaseSync() {
           method: 'POST',
           headers,
           body: JSON.stringify({
+            schoolName: (() => {
+              const name = getStoredAcademySettings().academy_name;
+              return name === DEFAULT_ACADEMY_SETTINGS.academy_name ? '' : name; // shown on the teacher phones
+            })(),
+            holidays: getHolidays(), // phones refuse attendance on these dates
             batches: enrichedBatches,
             students: enrichedStudents,
             courses: courses || [],
@@ -285,7 +292,7 @@ export function useSchoolDatabaseSync() {
                 session_name: r.session_name || 'Regular',
                 status,
                 time_in: r.time_in || '09:00',
-                remarks: r.remarks || 'Mobile roll call',
+                remarks: r.remarks || 'Mobile attendance',
                 updated_at: updatedAt || new Date().toISOString(),
               });
             }
@@ -336,6 +343,7 @@ export function useSchoolDatabaseSync() {
     };
 
     window.addEventListener('sms-db-mutation', handleMutation);
+    window.addEventListener(HOLIDAYS_EVENT, handleMutation); // a new holiday reaches the phones at once
 
     // Continuous attendance polling from phone hub every 2.5 seconds
     const pullTimer = setInterval(() => {
@@ -352,6 +360,7 @@ export function useSchoolDatabaseSync() {
       clearInterval(pullTimer);
       clearInterval(heartbeatTimer);
       window.removeEventListener('sms-db-mutation', handleMutation);
+      window.removeEventListener(HOLIDAYS_EVENT, handleMutation);
     };
   }, [pushDatabaseToHub, pullAttendanceFromHub]);
 

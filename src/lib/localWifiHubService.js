@@ -563,6 +563,7 @@ export async function submitAttendanceToHub(batchId, date, records, hubUrl = nul
   let wifiSyncOk = false;
   let serverMessage = '';
   let refusedMessage = '';
+  let isHoliday = false;
 
   // 1. Try Local Wi-Fi Hub with pairing token (a second attempt after re-finding the PC if it moved)
   // (The app's connection keeper re-finds a PC that moved; here a dropped packet just gets one quick second try.)
@@ -604,9 +605,10 @@ export async function submitAttendanceToHub(batchId, date, records, hubUrl = nul
 
     if (!res.ok) {
       const errJson = await res.json().catch(() => ({}));
+      isHoliday = Boolean(errJson?.holiday);
       refusedMessage = res.status === 401
         ? 'This phone is not paired with the School PC. Enter the 6-digit code shown on the PC (Connect Teacher App).'
-        : errJson?.error || `School PC refused the roll call (HTTP ${res.status}).`;
+        : errJson?.error || `School PC refused the attendance (HTTP ${res.status}).`;
     }
     if (res.ok) {
       const resJson = await res.json();
@@ -634,6 +636,9 @@ export async function submitAttendanceToHub(batchId, date, records, hubUrl = nul
   if (wifiSyncOk) {
     return { ok: true, source: 'wifi', message: serverMessage };
   }
+
+  // A holiday never becomes a working day by waiting: do not keep these marks for later
+  if (isHoliday) return { ok: false, holiday: true, queued: false, error: refusedMessage };
 
   // 3. Queue offline if Wi-Fi was not reached and offline queue is allowed
   if (allowOfflineQueue) {
@@ -722,6 +727,8 @@ async function doFlushOfflineQueue(hubUrl) {
     if (res.ok) {
       flushedCount++;
       sentKeys.add(`${item.batch_id}|${item.date}|${item.queued_at}`);
+    } else if (res.holiday) {
+      sentKeys.add(`${item.batch_id}|${item.date}|${item.queued_at}`); // the office made that day a holiday: drop it
     }
   }
 

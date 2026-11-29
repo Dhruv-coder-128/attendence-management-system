@@ -1,1140 +1,481 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import {
-  FileSpreadsheet,
-  Download,
-  Search,
-  RefreshCw,
-  AlertTriangle,
-  CheckCircle,
-  Users,
-  TrendingDown,
-  ShieldCheck,
-} from 'lucide-react';
+import { FileSpreadsheet, Download, Search, RefreshCw, AlertTriangle, Users, Printer, CalendarOff } from 'lucide-react';
 import Button from '../common/Button';
 import Badge from '../common/Badge';
 import Modal from '../common/Modal';
 import { supabase, isSupabaseConfigured } from '../../lib/supabase';
-import {
-  exportMonthlyRegisterToExcel,
-  exportMonthlyRegisterToCSV,
-} from '../../lib/attendanceExporter';
+import { buildMonthlyRegister, exportMonthlyRegisterToExcel, exportMonthlyRegisterToCSV } from '../../lib/attendanceExporter';
+import { getHolidays, setHoliday, formatDay, HOLIDAYS_EVENT } from '../../lib/holidays';
+import { printDocument } from '../../lib/printDocument';
+import { useAcademySettings } from '../../lib/academySettings';
+import { DocumentHeader, DocumentFooter } from '../print/DocumentHeader';
+import { useCan } from '../../lib/permissions';
 
-const MONTH_NAMES = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
-];
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const CELL_STYLE = {
+  P: { background: 'var(--status-present-bg)', color: 'var(--status-present)' },
+  A: { background: 'var(--status-absent-bg)', color: 'var(--status-absent)' },
+  L: { background: 'var(--status-late-bg)', color: 'var(--status-late)' },
+  E: { background: 'var(--status-excused-bg)', color: 'var(--status-excused)' },
+  H: { background: '#fef3c7', color: '#92400e' },
+};
+const CELL_WORD = { P: 'Present', A: 'Absent', L: 'Late', E: 'Excused', '-': 'Not marked' };
 
-const WEEKDAY_SHORT = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
+export default function MonthlyAttendanceRegister({ batches = [], selectedBatchId, onSelectBatch }) {
+  const can = useCan();
+  const branding = useAcademySettings();
+  const now = new Date();
+  const [year, setYear] = useState(now.getFullYear());
+  const [monthIndex, setMonthIndex] = useState(now.getMonth());
 
-export default function MonthlyAttendanceRegister({
-  batches = [],
-  selectedBatchId,
-  onSelectBatch,
-  onRefreshCounts,
-}) {
-  const currentDate = new Date();
-  const [selectedYear, setSelectedYear] = useState(currentDate.getFullYear());
-  const [selectedMonthIndex, setSelectedMonthIndex] = useState(currentDate.getMonth()); // 0-11
-
-  // Data States
   const [students, setStudents] = useState([]);
-  const [monthlyAttendanceMap, setMonthlyAttendanceMap] = useState({}); // { [studentId]: { [dateKey]: status } }
+  const [marksMap, setMarksMap] = useState({}); // { studentId: { 'YYYY-MM-DD': status } }
   const [sessionDates, setSessionDates] = useState([]);
+  const [holidays, setHolidays] = useState(getHolidays);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [isExporting, setIsExporting] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState('all'); // all | low | high
+  const [viewing, setViewing] = useState(null);
+  const [holidayDay, setHolidayDay] = useState(null); // day object being edited
+  const [holidayName, setHolidayName] = useState('');
+  const [pdfOpen, setPdfOpen] = useState(false);
+  const [notice, setNotice] = useState('');
 
-  // Filters & Search
-  const [searchQuery, setSearchQuery] = useState('');
-  const [filterMode, setFilterMode] = useState('all'); // 'all' | 'defaulters' | 'high'
-
-  // Student Dossier Modal
-  const [selectedStudentForDossier, setSelectedStudentForDossier] = useState(null);
-
-  // Minimum Attendance Threshold from Settings (default 75)
-  const threshold = useMemo(() => {
-    const val = parseInt(localStorage.getItem('erp_min_attendance'), 10);
-    return !isNaN(val) && val > 0 ? val : 75;
-  }, []);
-
-  const instituteName = useMemo(() => {
-    return localStorage.getItem('erp_institute_name') || 'SMS — Student Management System';
-  }, []);
-
-  // Compute number of days in selected month and year
-  const daysInMonth = useMemo(() => {
-    return new Date(selectedYear, selectedMonthIndex + 1, 0).getDate();
-  }, [selectedYear, selectedMonthIndex]);
-
-  const activeBatch = useMemo(() => {
-    return batches.find((b) => b.id === selectedBatchId) || batches[0];
-  }, [batches, selectedBatchId]);
-
-  // Fetch Monthly Attendance Data from Supabase
-  const fetchMonthlyData = useCallback(async () => {
-    if (!selectedBatchId || !supabase || !isSupabaseConfigured) {
-      setLoading(false);
-      return;
-    }
-
-    setLoading(true);
-    setError(null);
-
-    const mStr = String(selectedMonthIndex + 1).padStart(2, '0');
-    const startDate = `${selectedYear}-${mStr}-01`;
-    const lastDayStr = String(daysInMonth).padStart(2, '0');
-    const endDate = `${selectedYear}-${mStr}-${lastDayStr}`;
-
-    try {
-      // 1. Fetch Students in batch with linked guardian
-      const { data: studentsData, error: sErr } = await supabase
-        .from('students')
-        .select(`
-          id,
-          admission_no,
-          full_name,
-          roll_no,
-          status,
-          parent_students (
-            id,
-            relationship,
-            is_primary_contact,
-            parents:parent_id (
-              id,
-              full_name,
-              phone,
-              email,
-              telegram_chat_id,
-              is_verified
-            )
-          )
-        `)
-        .eq('batch_id', selectedBatchId)
-        .order('roll_no', { ascending: true });
-
-      if (sErr) throw sErr;
-
-      // 2. Fetch all attendance records for batch in this date range
-      const { data: attendanceData, error: aErr } = await supabase
-        .from('attendance')
-        .select('id, student_id, date, status, time_in, remarks, session_name, created_at, updated_at')
-        .eq('batch_id', selectedBatchId)
-        .gte('date', startDate)
-        .lte('date', endDate);
-
-      if (aErr) throw aErr;
-
-      // 3. Map attendance by student_id and date with latest timestamp deduplication
-      const map = {};
-      const uniqueDates = new Set();
-      const latestTimestamps = {}; // `${student_id}_${date}` -> timestamp
-
-      (attendanceData || []).forEach((record) => {
-        const key = `${record.student_id}_${record.date}`;
-        const recordTime = new Date(record.updated_at || record.created_at || 0).getTime();
-        const prevTime = latestTimestamps[key] ?? -1;
-
-        if (!map[record.student_id]) {
-          map[record.student_id] = {};
-        }
-
-        // Only assign or overwrite if this record is newer or equally recent
-        if (recordTime >= prevTime) {
-          latestTimestamps[key] = recordTime;
-          map[record.student_id][record.date] = record.status;
-        }
-        uniqueDates.add(record.date);
-      });
-
-      const sortedSessionDates = Array.from(uniqueDates).sort();
-
-      const resolved = (studentsData || []).slice().sort((a, b) => Number(a.roll_no || 0) - Number(b.roll_no || 0));
-      setStudents(resolved);
-      setMonthlyAttendanceMap(map);
-      setSessionDates(sortedSessionDates);
-    } catch (err) {
-      console.error('Failed to load monthly attendance:', err);
-      setError(err.message || 'Could not load the monthly records.');
-    } finally {
-      setLoading(false);
-    }
-  }, [selectedBatchId, selectedYear, selectedMonthIndex, daysInMonth]);
+  const threshold = Number(branding.min_attendance_threshold) || 75;
+  const monthName = MONTH_NAMES[monthIndex];
+  const activeBatch = useMemo(() => batches.find((b) => b.id === selectedBatchId) || batches[0], [batches, selectedBatchId]);
 
   useEffect(() => {
-    fetchMonthlyData();
-  }, [fetchMonthlyData]);
+    const reload = () => setHolidays(getHolidays());
+    window.addEventListener(HOLIDAYS_EVENT, reload);
+    window.addEventListener('storage', reload);
+    return () => {
+      window.removeEventListener(HOLIDAYS_EVENT, reload);
+      window.removeEventListener('storage', reload);
+    };
+  }, []);
 
-  // Compute Per-Student Statistics
-  const studentMetrics = useMemo(() => {
-    const totalSessions = sessionDates.length;
+  useEffect(() => {
+    if (!notice) return undefined;
+    const t = setTimeout(() => setNotice(''), 5000);
+    return () => clearTimeout(t);
+  }, [notice]);
 
-    return students.map((student) => {
-      const studentMap = monthlyAttendanceMap[student.id] || {};
-      let presentCount = 0;
-      let lateCount = 0;
-      let absentCount = 0;
-      let excusedCount = 0;
+  const fetchMonth = useCallback(async () => {
+    if (!selectedBatchId || !supabase || !isSupabaseConfigured) return;
+    setLoading(true);
+    setError(null);
+    const m = String(monthIndex + 1).padStart(2, '0');
+    const last = String(new Date(year, monthIndex + 1, 0).getDate()).padStart(2, '0');
+    try {
+      const { data: studentRows, error: sErr } = await supabase
+        .from('students')
+        .select('id, admission_no, full_name, roll_no, status, parent_students ( relationship, parents:parent_id ( full_name, phone, telegram_chat_id, is_verified ) )')
+        .eq('batch_id', selectedBatchId)
+        .order('roll_no', { ascending: true });
+      if (sErr) throw sErr;
+      const { data: att, error: aErr } = await supabase
+        .from('attendance')
+        .select('student_id, date, status, created_at, updated_at')
+        .eq('batch_id', selectedBatchId)
+        .gte('date', `${year}-${m}-01`)
+        .lte('date', `${year}-${m}-${last}`);
+      if (aErr) throw aErr;
 
-      sessionDates.forEach((dateKey) => {
-        const status = studentMap[dateKey];
-        if (status === 'Present') presentCount++;
-        else if (status === 'Late') lateCount++;
-        else if (status === 'Absent') absentCount++;
-        else if (status === 'Excused') excusedCount++;
+      // Newest record wins when the same student was marked twice on one day
+      const map = {};
+      const newest = {};
+      const dates = new Set();
+      (att || []).forEach((r) => {
+        const key = `${r.student_id}_${r.date}`;
+        const t = new Date(r.updated_at || r.created_at || 0).getTime();
+        if (t >= (newest[key] ?? -1)) {
+          newest[key] = t;
+          (map[r.student_id] ||= {})[r.date] = r.status;
+        }
+        dates.add(r.date);
       });
+      setStudents((studentRows || []).slice().sort((a, b) => Number(a.roll_no || 0) - Number(b.roll_no || 0)));
+      setMarksMap(map);
+      setSessionDates([...dates].sort());
+    } catch (err) {
+      setError(err.message || 'Could not load this month.');
+    } finally {
+      setLoading(false);
+    }
+  }, [selectedBatchId, year, monthIndex]);
 
-      const attendedSessions = presentCount + lateCount;
-      const attendancePct = totalSessions > 0 ? Math.round((attendedSessions / totalSessions) * 100) : 100;
-      const isDefaulter = totalSessions > 0 && attendancePct < threshold;
+  useEffect(() => {
+    fetchMonth();
+  }, [fetchMonth]);
 
-      return {
-        student,
-        totalSessions,
-        presentCount,
-        lateCount,
-        absentCount,
-        excusedCount,
-        attendedSessions,
-        attendancePct,
-        isDefaulter,
-      };
-    });
-  }, [students, monthlyAttendanceMap, sessionDates, threshold]);
+  const reg = useMemo(
+    () => buildMonthlyRegister({ year, monthIndex, students, monthlyAttendanceMap: marksMap, sessionDates, holidays, threshold }),
+    [year, monthIndex, students, marksMap, sessionDates, holidays, threshold]
+  );
 
-  // Filtered Students
-  const filteredMetrics = useMemo(() => {
-    return studentMetrics.filter((item) => {
-      // 1. Search Query
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const matchName = item.student.full_name && String(item.student.full_name).toLowerCase().includes(q);
-        const matchAdm = item.student.admission_no != null && String(item.student.admission_no).toLowerCase().includes(q);
-        const matchRoll = item.student.roll_no != null && String(item.student.roll_no).toLowerCase().includes(q);
-        if (!matchName && !matchAdm && !matchRoll) return false;
-      }
-
-      // 2. Filter Mode
-      if (filterMode === 'defaulters') {
-        return item.isDefaulter;
-      }
-      if (filterMode === 'high') {
-        return item.attendancePct >= 90;
-      }
-
+  const shownRows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return reg.rows.filter((r) => {
+      if (q && ![r.student.full_name, r.student.admission_no, r.student.roll_no].some((v) => v != null && String(v).toLowerCase().includes(q))) return false;
+      if (filter === 'low') return r.low;
+      if (filter === 'high') return r.pct !== null && r.pct >= 90;
       return true;
     });
-  }, [studentMetrics, searchQuery, filterMode]);
+  }, [reg.rows, search, filter]);
 
-  // Aggregate Batch KPI Metrics
-  const summaryKPIs = useMemo(() => {
-    const totalEnrolled = students.length;
-    const totalSessionsHeld = sessionDates.length;
+  const withPct = reg.rows.filter((r) => r.pct !== null);
+  const average = withPct.length ? Math.round(withPct.reduce((sum, r) => sum + r.pct, 0) / withPct.length) : null;
+  const lowCount = reg.rows.filter((r) => r.low).length;
 
-    if (totalEnrolled === 0 || totalSessionsHeld === 0) {
-      return {
-        totalEnrolled,
-        totalSessionsHeld,
-        avgAttendanceRate: 0,
-        regularCount: totalEnrolled,
-        defaulterCount: 0,
-      };
-    }
-
-    let sumPct = 0;
-    let defaulters = 0;
-
-    studentMetrics.forEach((m) => {
-      sumPct += m.attendancePct;
-      if (m.isDefaulter) defaulters++;
-    });
-
-    const avgAttendanceRate = Math.round(sumPct / totalEnrolled);
-    const regularCount = totalEnrolled - defaulters;
-
-    return {
-      totalEnrolled,
-      totalSessionsHeld,
-      avgAttendanceRate,
-      regularCount,
-      defaulterCount: defaulters,
-    };
-  }, [students, sessionDates, studentMetrics]);
-
-  // Export Handlers
-  const handleExportExcel = async () => {
-    setIsExporting(true);
+  const exportArgs = { batch: activeBatch, year, monthIndex, monthName, students, monthlyAttendanceMap: marksMap, sessionDates, holidays, threshold, academyName: branding.academy_name };
+  const runExport = async (fn) => {
+    setBusy(true);
     try {
-      await exportMonthlyRegisterToExcel({
-        batch: activeBatch,
-        year: selectedYear,
-        monthIndex: selectedMonthIndex,
-        monthName: MONTH_NAMES[selectedMonthIndex],
-        daysInMonth,
-        sessionDates,
-        students,
-        monthlyAttendanceMap,
-        threshold,
-        academyName: instituteName,
-      });
+      await fn(exportArgs);
     } catch (err) {
-      console.error('Export failed:', err);
-      alert('Failed to generate Excel register: ' + err.message);
+      alert('Could not make the file: ' + err.message);
     } finally {
-      setIsExporting(false);
+      setBusy(false);
     }
   };
 
-  const handleExportCSV = () => {
-    try {
-      exportMonthlyRegisterToCSV({
-        batch: activeBatch,
-        year: selectedYear,
-        monthIndex: selectedMonthIndex,
-        monthName: MONTH_NAMES[selectedMonthIndex],
-        daysInMonth,
-        sessionDates,
-        students,
-        monthlyAttendanceMap,
-        threshold,
-      });
-    } catch (err) {
-      console.error('CSV Export failed:', err);
-      alert('Failed to generate CSV: ' + err.message);
+  const openHoliday = (d) => {
+    if (!can('mark_attendance')) {
+      if (d.holiday) setNotice(`${formatDay(d.dateKey)} is a holiday: ${d.holiday}`);
+      return;
     }
+    setHolidayDay(d);
+    setHolidayName(d.holiday || '');
   };
+
+  const saveHoliday = (remove) => {
+    setHoliday(holidayDay.dateKey, remove ? null : holidayName);
+    setNotice(remove ? `${formatDay(holidayDay.dateKey)} is a normal day again.` : `${formatDay(holidayDay.dateKey)} is now a holiday. Attendance cannot be taken on this day.`);
+    setHolidayDay(null);
+  };
+
+  const printPdf = (orientation) => {
+    setPdfOpen(false);
+    // let the dialog close first so it never appears on the paper
+    setTimeout(() => printDocument('printable-monthly-register', { orientation, fileName: `Attendance ${activeBatch?.name || ''} ${monthName} ${year}` }), 50);
+  };
+
+  const yearOptions = [now.getFullYear() - 2, now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1];
+  const markedOnHoliday = holidayDay && !holidayDay.holiday && sessionDates.includes(holidayDay.dateKey);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      {/* 1. Month & Cohort Controls Toolbar */}
-      <div
-        className="erp-card"
-        style={{
-          padding: '16px 20px',
-          backgroundColor: '#ffffff',
-          display: 'flex',
-          gap: '16px',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          justifyContent: 'space-between',
-        }}
-      >
-        <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap', flex: '1 1 450px' }}>
-          {/* Cohort Selector */}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      {/* Choose class and month, and download */}
+      <div className="erp-card" style={{ padding: '16px 20px', display: 'flex', gap: '16px', alignItems: 'flex-end', flexWrap: 'wrap', justifyContent: 'space-between' }}>
+        <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', flex: '1 1 420px' }}>
           <div style={{ minWidth: '220px' }}>
-            <label className="form-label" style={{ marginBottom: '4px' }}>
-              Academic Cohort
-            </label>
-            <select
-              value={selectedBatchId}
-              onChange={(e) => onSelectBatch(e.target.value)}
-              className="form-select"
-            >
+            <label className="form-label">Class</label>
+            <select value={selectedBatchId} onChange={(e) => onSelectBatch(e.target.value)} className="form-select">
               {batches.map((b) => (
                 <option key={b.id} value={b.id}>
-                  {b.code} — {b.name} ({b.timing || 'Schedule TBD'})
+                  {b.name}{b.code ? ` (${b.code})` : ''}
                 </option>
               ))}
             </select>
           </div>
-
-          {/* Month Selector */}
-          <div style={{ minWidth: '150px' }}>
-            <label className="form-label" style={{ marginBottom: '4px' }}>
-              Calendar Month
-            </label>
-            <select
-              value={selectedMonthIndex}
-              onChange={(e) => setSelectedMonthIndex(parseInt(e.target.value, 10))}
-              className="form-select"
-            >
-              {MONTH_NAMES.map((name, idx) => (
-                <option key={name} value={idx}>
-                  {name}
-                </option>
-              ))}
+          <div style={{ minWidth: '140px' }}>
+            <label className="form-label">Month</label>
+            <select value={monthIndex} onChange={(e) => setMonthIndex(Number(e.target.value))} className="form-select">
+              {MONTH_NAMES.map((name, i) => <option key={name} value={i}>{name}</option>)}
             </select>
           </div>
-
-          {/* Year Selector */}
           <div style={{ width: '100px' }}>
-            <label className="form-label" style={{ marginBottom: '4px' }}>
-              Year
-            </label>
-            <select
-              value={selectedYear}
-              onChange={(e) => setSelectedYear(parseInt(e.target.value, 10))}
-              className="form-select"
-            >
-              <option value={selectedYear - 1}>{selectedYear - 1}</option>
-              <option value={selectedYear}>{selectedYear}</option>
-              <option value={selectedYear + 1}>{selectedYear + 1}</option>
+            <label className="form-label">Year</label>
+            <select value={year} onChange={(e) => setYear(Number(e.target.value))} className="form-select">
+              {yearOptions.map((y) => <option key={y} value={y}>{y}</option>)}
             </select>
           </div>
         </div>
-
-        {/* Action Buttons */}
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-          <Button
-            variant="outline"
-            size="sm"
-            icon={RefreshCw}
-            onClick={fetchMonthlyData}
-            disabled={loading}
-          >
-            {loading ? 'Refreshing...' : 'Refresh'}
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <Button variant="outline" size="sm" icon={RefreshCw} onClick={fetchMonth} disabled={loading}>
+            {loading ? 'Loading...' : 'Refresh'}
           </Button>
-
-          <Button
-            variant="outline"
-            size="sm"
-            icon={Download}
-            onClick={handleExportCSV}
-            disabled={loading || students.length === 0}
-          >
-            Export CSV
-          </Button>
-
-          <Button
-            variant="primary"
-            size="sm"
-            icon={FileSpreadsheet}
-            onClick={handleExportExcel}
-            disabled={loading || isExporting || students.length === 0}
-          >
-            {isExporting ? 'Generating Excel...' : 'Export Excel (.xlsx)'}
-          </Button>
+          {can('export_data') && (
+            <>
+              <Button variant="outline" size="sm" icon={Download} onClick={() => runExport(exportMonthlyRegisterToCSV)} disabled={loading || busy || !students.length}>CSV</Button>
+              <Button variant="outline" size="sm" icon={FileSpreadsheet} onClick={() => runExport(exportMonthlyRegisterToExcel)} disabled={loading || busy || !students.length}>Excel</Button>
+              <Button variant="primary" size="sm" icon={Printer} onClick={() => setPdfOpen(true)} disabled={loading || !students.length}>PDF / Print</Button>
+            </>
+          )}
         </div>
       </div>
 
-      {/* Database Error Banner */}
       {error && (
-        <div
-          style={{
-            padding: '12px 16px',
-            backgroundColor: 'var(--status-absent-bg)',
-            border: '1px solid var(--status-absent-border)',
-            borderRadius: '6px',
-            color: 'var(--status-absent)',
-            fontSize: '13px',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '10px',
-          }}
-        >
-          <AlertTriangle size={18} style={{ flexShrink: 0 }} />
-          <span>
-            <strong>Database Query Notice:</strong> {error}
-          </span>
+        <div className="reg-banner reg-banner-error">
+          <AlertTriangle size={18} /> <span>Could not load: {error}</span>
+        </div>
+      )}
+      {notice && (
+        <div className="reg-banner reg-banner-info">
+          <CalendarOff size={18} /> <span>{notice}</span>
         </div>
       )}
 
-      {/* 2. Executive Analytics Strip */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-          gap: '14px',
-        }}
-      >
-        <div
-          style={{
-            backgroundColor: '#ffffff',
-            padding: '14px 16px',
-            borderRadius: '6px',
-            border: '1px solid var(--border-subtle)',
-            borderTop: '3px solid var(--navy-900)',
-          }}
-        >
-          <div style={{ fontSize: '11px', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 600 }}>
-            Cohort Enrollment
+      {/* Month summary */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '12px' }}>
+        {[
+          ['Students', students.length, activeBatch?.timing || ''],
+          ['Days held', reg.held, `${monthName} ${year}${reg.holidaysInMonth.length ? `, ${reg.holidaysInMonth.length} holiday${reg.holidaysInMonth.length > 1 ? 's' : ''}` : ''}`],
+          ['Average attendance', average === null ? '—' : `${average}%`, 'All students of this class'],
+          [`Below ${threshold}%`, lowCount, lowCount ? 'Need attention' : 'Nobody'],
+        ].map(([label, value, sub], i) => (
+          <div key={label} className="reg-stat" style={i === 3 && lowCount ? { borderTopColor: 'var(--status-absent)', background: 'var(--status-absent-bg)' } : undefined}>
+            <div className="reg-stat-label">{label}</div>
+            <div className="reg-stat-value">{value}</div>
+            <div className="reg-stat-sub">{sub}</div>
           </div>
-          <div style={{ fontSize: '22px', fontWeight: 700, color: 'var(--navy-950)', marginTop: '4px' }}>
-            {summaryKPIs.totalEnrolled} Students
-          </div>
-          <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
-            {activeBatch?.classroom || 'Classroom TBD'} &bull; {activeBatch?.timing || 'Regular'}
-          </div>
-        </div>
-
-        <div
-          style={{
-            backgroundColor: '#ffffff',
-            padding: '14px 16px',
-            borderRadius: '6px',
-            border: '1px solid var(--border-subtle)',
-            borderTop: '3px solid var(--gold-primary)',
-          }}
-        >
-          <div style={{ fontSize: '11px', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 600 }}>
-            Sessions Conducted
-          </div>
-          <div style={{ fontSize: '22px', fontWeight: 700, color: 'var(--gold-dark)', marginTop: '4px' }}>
-            {summaryKPIs.totalSessionsHeld} Days
-          </div>
-          <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
-            In {MONTH_NAMES[selectedMonthIndex]} {selectedYear}
-          </div>
-        </div>
-
-        <div
-          style={{
-            backgroundColor: '#ffffff',
-            padding: '14px 16px',
-            borderRadius: '6px',
-            border: '1px solid var(--border-subtle)',
-            borderTop: '3px solid #0369a1',
-          }}
-        >
-          <div style={{ fontSize: '11px', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 600 }}>
-            Average Attendance Rate
-          </div>
-          <div style={{ fontSize: '22px', fontWeight: 700, color: '#0369a1', marginTop: '4px' }}>
-            {summaryKPIs.avgAttendanceRate}%
-          </div>
-          <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
-            Cumulative cohort average
-          </div>
-        </div>
-
-        <div
-          style={{
-            backgroundColor: '#ffffff',
-            padding: '14px 16px',
-            borderRadius: '6px',
-            border: '1px solid var(--border-subtle)',
-            borderTop: '3px solid var(--status-present)',
-          }}
-        >
-          <div style={{ fontSize: '11px', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 600 }}>
-            Regular Students
-          </div>
-          <div style={{ fontSize: '22px', fontWeight: 700, color: 'var(--status-present)', marginTop: '4px' }}>
-            {summaryKPIs.regularCount}
-          </div>
-          <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
-            Meeting &ge; {threshold}% standard
-          </div>
-        </div>
-
-        <div
-          style={{
-            backgroundColor: summaryKPIs.defaulterCount > 0 ? 'var(--status-absent-bg)' : '#ffffff',
-            padding: '14px 16px',
-            borderRadius: '6px',
-            border: `1px solid ${summaryKPIs.defaulterCount > 0 ? 'var(--status-absent-border)' : 'var(--border-subtle)'}`,
-            borderTop: '3px solid var(--status-absent)',
-          }}
-        >
-          <div style={{ fontSize: '11px', color: 'var(--status-absent)', textTransform: 'uppercase', fontWeight: 600 }}>
-            Attendance Defaulters
-          </div>
-          <div style={{ fontSize: '22px', fontWeight: 700, color: 'var(--status-absent)', marginTop: '4px' }}>
-            {summaryKPIs.defaulterCount}
-          </div>
-          <div style={{ fontSize: '11px', color: 'var(--status-absent)', marginTop: '2px' }}>
-            Below minimum &lt; {threshold}% requirement
-          </div>
-        </div>
+        ))}
       </div>
 
-      {/* 3. Search & Filter Bar */}
-      <div
-        className="erp-card"
-        style={{
-          padding: '12px 18px',
-          backgroundColor: '#ffffff',
-          display: 'flex',
-          gap: '14px',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-        }}
-      >
+      {/* Search and filter */}
+      <div className="erp-card" style={{ padding: '12px 18px', display: 'flex', gap: '14px', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
         <div style={{ position: 'relative', width: '280px', maxWidth: '100%' }}>
-          <Search
-            size={15}
-            style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }}
-          />
-          <input
-            type="text"
-            placeholder="Search student or roll no..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="form-input"
-            style={{ paddingLeft: '32px', height: '34px', fontSize: '13px' }}
-          />
+          <Search size={15} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
+          <input type="text" placeholder="Search name or roll no..." value={search} onChange={(e) => setSearch(e.target.value)} className="form-input" style={{ paddingLeft: '32px', height: '34px', fontSize: '13px' }} />
         </div>
-
-        {/* Filter Segmented Control */}
-        <div style={{ display: 'inline-flex', borderRadius: '5px', border: '1px solid var(--border-subtle)', overflow: 'hidden' }}>
-          <button
-            type="button"
-            onClick={() => setFilterMode('all')}
-            style={{
-              padding: '6px 14px',
-              fontSize: '12px',
-              fontWeight: 600,
-              border: 'none',
-              cursor: 'pointer',
-              backgroundColor: filterMode === 'all' ? 'var(--navy-900)' : '#ffffff',
-              color: filterMode === 'all' ? '#ffffff' : 'var(--text-secondary)',
-            }}
-          >
-            All Students ({studentMetrics.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setFilterMode('defaulters')}
-            style={{
-              padding: '6px 14px',
-              fontSize: '12px',
-              fontWeight: 600,
-              border: 'none',
-              borderLeft: '1px solid var(--border-subtle)',
-              cursor: 'pointer',
-              backgroundColor: filterMode === 'defaulters' ? 'var(--status-absent)' : '#ffffff',
-              color: filterMode === 'defaulters' ? '#ffffff' : 'var(--text-secondary)',
-            }}
-          >
-            ⚠️ Defaulters &lt; {threshold}% ({summaryKPIs.defaulterCount})
-          </button>
-          <button
-            type="button"
-            onClick={() => setFilterMode('high')}
-            style={{
-              padding: '6px 14px',
-              fontSize: '12px',
-              fontWeight: 600,
-              border: 'none',
-              borderLeft: '1px solid var(--border-subtle)',
-              cursor: 'pointer',
-              backgroundColor: filterMode === 'high' ? 'var(--status-present)' : '#ffffff',
-              color: filterMode === 'high' ? '#ffffff' : 'var(--text-secondary)',
-            }}
-          >
-            ⭐ High (&ge; 90%)
-          </button>
+        <div className="reg-filter">
+          {[['all', `All (${reg.rows.length})`], ['low', `Below ${threshold}% (${lowCount})`], ['high', '90% and above']].map(([key, label]) => (
+            <button key={key} type="button" className={filter === key ? 'active' : ''} onClick={() => setFilter(key)}>{label}</button>
+          ))}
+        </div>
+        <div style={{ fontSize: '12px', color: 'var(--text-muted)', width: '100%' }}>
+          {can('mark_attendance') ? 'Click a date to make it a holiday (or remove one). ' : ''}
+          P = Present, L = Late, A = Absent, E = Excused, H = Holiday, - = not marked. Click a student to see details.
         </div>
       </div>
 
-      {/* 4. Monthly Attendance Grid Register */}
+      {/* The register */}
       <div className="table-container">
         <div className="erp-table-scroll" style={{ maxHeight: '680px' }}>
-          <table className="erp-table" style={{ fontSize: '12px' }}>
-            <thead style={{ position: 'sticky', top: 0, zIndex: 10 }}>
+          <table className="erp-table reg-table">
+            <thead>
               <tr>
-                <th style={{ width: '40px', position: 'sticky', left: 0, zIndex: 11, backgroundColor: '#f8fafc' }}>
-                  #
-                </th>
-                <th style={{ width: '90px', position: 'sticky', left: '40px', zIndex: 11, backgroundColor: '#f8fafc' }}>
-                  Roll No
-                </th>
-                <th style={{ minWidth: '180px', position: 'sticky', left: '130px', zIndex: 11, backgroundColor: '#f8fafc' }}>
-                  Student Name
-                </th>
-
-                {/* Day Columns 1..N */}
-                {Array.from({ length: daysInMonth }, (_, i) => {
-                  const day = i + 1;
-                  const dateObj = new Date(selectedYear, selectedMonthIndex, day);
-                  const weekdayShort = WEEKDAY_SHORT[dateObj.getDay()];
-                  const isSunday = dateObj.getDay() === 0;
-                  const dayStr = String(day).padStart(2, '0');
-                  const mStr = String(selectedMonthIndex + 1).padStart(2, '0');
-                  const dateKey = `${selectedYear}-${mStr}-${dayStr}`;
-                  const isSessionDay = sessionDates.includes(dateKey);
-
-                  return (
-                    <th
-                      key={day}
-                      style={{
-                        textAlign: 'center',
-                        padding: '6px 4px',
-                        minWidth: '32px',
-                        backgroundColor: isSunday ? '#f1f5f9' : isSessionDay ? '#f0f9ff' : '#f8fafc',
-                        borderLeft: '1px solid var(--border-subtle)',
-                      }}
-                      title={`${day} ${MONTH_NAMES[selectedMonthIndex]} ${selectedYear} (${weekdayShort}) ${isSessionDay ? '— Session Held' : ''}`}
-                    >
-                      <div style={{ fontSize: '10px', color: isSunday ? '#94a3b8' : 'var(--text-muted)' }}>
-                        {weekdayShort}
-                      </div>
-                      <div
-                        style={{
-                          fontSize: '11px',
-                          fontWeight: 700,
-                          color: isSessionDay ? '#0369a1' : isSunday ? '#94a3b8' : 'var(--navy-950)',
-                        }}
-                      >
-                        {day}
-                      </div>
-                      {isSessionDay && (
-                        <div
-                          style={{
-                            width: '4px',
-                            height: '4px',
-                            borderRadius: '50%',
-                            backgroundColor: '#0284c7',
-                            margin: '2px auto 0',
-                          }}
-                        />
-                      )}
-                    </th>
-                  );
-                })}
-
-                {/* Cumulative Totals Columns */}
-                <th style={{ textAlign: 'center', minWidth: '60px', backgroundColor: '#f8fafc' }}>
-                  Held
-                </th>
-                <th style={{ textAlign: 'center', minWidth: '55px', backgroundColor: '#f8fafc', color: 'var(--status-present)' }}>
-                  P
-                </th>
-                <th style={{ textAlign: 'center', minWidth: '55px', backgroundColor: '#f8fafc', color: 'var(--status-late)' }}>
-                  L
-                </th>
-                <th style={{ textAlign: 'center', minWidth: '55px', backgroundColor: '#f8fafc', color: 'var(--status-absent)' }}>
-                  A
-                </th>
-                <th style={{ textAlign: 'center', minWidth: '70px', backgroundColor: '#f8fafc' }}>
-                  Rate %
-                </th>
-                <th style={{ textAlign: 'center', minWidth: '100px', backgroundColor: '#f8fafc' }}>
-                  Status
-                </th>
+                <th className="reg-sticky" style={{ left: 0, width: '44px' }}>Roll</th>
+                <th className="reg-sticky" style={{ left: '44px', minWidth: '170px' }}>Student</th>
+                {reg.days.map((d) => (
+                  <th
+                    key={d.day}
+                    className={`reg-day${d.holiday ? ' is-holiday' : d.isSunday ? ' is-sunday' : d.held ? ' is-held' : ''}`}
+                    title={d.holiday ? `Holiday: ${d.holiday}` : `${formatDay(d.dateKey)}${d.held ? ' (attendance taken)' : ''}`}
+                    onClick={() => openHoliday(d)}
+                  >
+                    <div className="reg-day-num">{d.day}</div>
+                    <div className="reg-day-week">{d.holiday ? 'Hol' : d.weekday.slice(0, 2)}</div>
+                  </th>
+                ))}
+                <th style={{ textAlign: 'center' }}>Held</th>
+                <th style={{ textAlign: 'center', color: 'var(--status-present)' }}>P</th>
+                <th style={{ textAlign: 'center', color: 'var(--status-late)' }}>L</th>
+                <th style={{ textAlign: 'center', color: 'var(--status-absent)' }}>A</th>
+                <th style={{ textAlign: 'center' }}>%</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
+                <tr><td colSpan={reg.days.length + 7} style={{ textAlign: 'center', padding: '48px', color: 'var(--text-muted)' }}>Loading {monthName} {year}...</td></tr>
+              ) : shownRows.length === 0 ? (
                 <tr>
-                  <td colSpan={daysInMonth + 9} style={{ textAlign: 'center', padding: '48px', color: 'var(--text-muted)' }}>
-                    <RefreshCw size={24} className="animate-spin" style={{ marginBottom: '8px' }} />
-                    <div>Loading monthly register for {MONTH_NAMES[selectedMonthIndex]} {selectedYear}...</div>
-                  </td>
-                </tr>
-              ) : filteredMetrics.length === 0 ? (
-                <tr>
-                  <td colSpan={daysInMonth + 9} style={{ textAlign: 'center', padding: '48px 20px', color: 'var(--text-muted)' }}>
-                    <Users size={32} color="var(--gold-dark)" style={{ marginBottom: '10px' }} />
-                    <div style={{ fontSize: '15px', fontWeight: 600, color: 'var(--navy-950)' }}>
-                      No Students Match Selected Filters
-                    </div>
-                    <div style={{ fontSize: '12px', marginTop: '4px' }}>
-                      Try adjusting search query or toggling back to &quot;All Students&quot;.
-                    </div>
+                  <td colSpan={reg.days.length + 7} style={{ textAlign: 'center', padding: '48px 20px', color: 'var(--text-muted)' }}>
+                    <Users size={28} style={{ marginBottom: '8px' }} />
+                    <div>{students.length ? 'No student matches this search.' : 'This class has no students yet.'}</div>
                   </td>
                 </tr>
               ) : (
-                filteredMetrics.map((item, index) => {
-                  const student = item.student;
-                  const studentMap = monthlyAttendanceMap[student.id] || {};
-
-                  return (
-                    <tr
-                      key={student.id}
-                      style={{
-                        backgroundColor: item.isDefaulter ? '#fffbfb' : 'transparent',
-                        cursor: 'pointer',
-                      }}
-                      onClick={() => setSelectedStudentForDossier(item)}
-                    >
-                      {/* Sticky Sr No */}
-                      <td
-                        style={{
-                          color: 'var(--text-muted)',
-                          fontSize: '11px',
-                          position: 'sticky',
-                          left: 0,
-                          backgroundColor: item.isDefaulter ? '#fffbfb' : '#ffffff',
-                          zIndex: 5,
-                        }}
-                      >
-                        {index + 1}
-                      </td>
-
-                      {/* Sticky Roll No */}
-                      <td
-                        style={{
-                          fontFamily: 'var(--font-mono)',
-                          fontSize: '11px',
-                          fontWeight: 600,
-                          position: 'sticky',
-                          left: '40px',
-                          backgroundColor: item.isDefaulter ? '#fffbfb' : '#ffffff',
-                          zIndex: 5,
-                        }}
-                      >
-                        {student.roll_no || '—'}
-                      </td>
-
-                      {/* Sticky Student Name */}
-                      <td
-                        style={{
-                          position: 'sticky',
-                          left: '130px',
-                          backgroundColor: item.isDefaulter ? '#fffbfb' : '#ffffff',
-                          zIndex: 5,
-                        }}
-                      >
-                        <div style={{ display: 'flex', flexDirection: 'column' }}>
-                          <span style={{ fontWeight: 600, color: 'var(--navy-950)' }}>
-                            {student.full_name}
-                          </span>
-                          <span style={{ fontSize: '10px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-                            {student.admission_no}
-                          </span>
-                        </div>
-                      </td>
-
-                      {/* Day Columns */}
-                      {Array.from({ length: daysInMonth }, (_, i) => {
-                        const day = i + 1;
-                        const dayStr = String(day).padStart(2, '0');
-                        const mStr = String(selectedMonthIndex + 1).padStart(2, '0');
-                        const dateKey = `${selectedYear}-${mStr}-${dayStr}`;
-                        const status = studentMap[dateKey];
-                        const dateObj = new Date(selectedYear, selectedMonthIndex, day);
-                        const isSunday = dateObj.getDay() === 0;
-
-                        return (
-                          <td
-                            key={day}
-                            style={{
-                              textAlign: 'center',
-                              padding: '6px 2px',
-                              borderLeft: '1px solid var(--border-subtle)',
-                              backgroundColor: isSunday ? '#fcfcfd' : 'transparent',
-                            }}
-                          >
-                            {status === 'Present' ? (
-                              <span
-                                style={{
-                                  display: 'inline-block',
-                                  width: '20px',
-                                  height: '20px',
-                                  lineHeight: '20px',
-                                  borderRadius: '3px',
-                                  backgroundColor: 'var(--status-present-bg)',
-                                  color: 'var(--status-present)',
-                                  fontSize: '10px',
-                                  fontWeight: 700,
-                                }}
-                                title={`${student.full_name} — Present on ${dayStr}-${mStr}-${selectedYear}`}
-                              >
-                                P
-                              </span>
-                            ) : status === 'Absent' ? (
-                              <span
-                                style={{
-                                  display: 'inline-block',
-                                  width: '20px',
-                                  height: '20px',
-                                  lineHeight: '20px',
-                                  borderRadius: '3px',
-                                  backgroundColor: 'var(--status-absent-bg)',
-                                  color: 'var(--status-absent)',
-                                  fontSize: '10px',
-                                  fontWeight: 700,
-                                }}
-                                title={`${student.full_name} — Absent on ${dayStr}-${mStr}-${selectedYear}`}
-                              >
-                                A
-                              </span>
-                            ) : status === 'Late' ? (
-                              <span
-                                style={{
-                                  display: 'inline-block',
-                                  width: '20px',
-                                  height: '20px',
-                                  lineHeight: '20px',
-                                  borderRadius: '3px',
-                                  backgroundColor: 'var(--status-late-bg)',
-                                  color: 'var(--status-late)',
-                                  fontSize: '10px',
-                                  fontWeight: 700,
-                                }}
-                                title={`${student.full_name} — Late on ${dayStr}-${mStr}-${selectedYear}`}
-                              >
-                                L
-                              </span>
-                            ) : status === 'Excused' ? (
-                              <span
-                                style={{
-                                  display: 'inline-block',
-                                  width: '20px',
-                                  height: '20px',
-                                  lineHeight: '20px',
-                                  borderRadius: '3px',
-                                  backgroundColor: 'var(--status-excused-bg)',
-                                  color: 'var(--status-excused)',
-                                  fontSize: '10px',
-                                  fontWeight: 700,
-                                }}
-                                title={`${student.full_name} — Excused on ${dayStr}-${mStr}-${selectedYear}`}
-                              >
-                                E
-                              </span>
-                            ) : (
-                              <span
-                                style={{
-                                  display: 'inline-block',
-                                  width: '18px',
-                                  color: '#cbd5e1',
-                                  fontSize: '11px',
-                                }}
-                              >
-                                &bull;
-                              </span>
-                            )}
-                          </td>
-                        );
-                      })}
-
-                      {/* Cumulative Held */}
-                      <td style={{ textAlign: 'center', fontWeight: 600, color: 'var(--text-secondary)' }}>
-                        {item.totalSessions}
-                      </td>
-
-                      {/* Present */}
-                      <td style={{ textAlign: 'center', fontWeight: 700, color: 'var(--status-present)' }}>
-                        {item.presentCount}
-                      </td>
-
-                      {/* Late */}
-                      <td style={{ textAlign: 'center', fontWeight: 600, color: 'var(--status-late)' }}>
-                        {item.lateCount}
-                      </td>
-
-                      {/* Absent */}
-                      <td style={{ textAlign: 'center', fontWeight: 700, color: item.absentCount > 0 ? 'var(--status-absent)' : 'var(--text-muted)' }}>
-                        {item.absentCount}
-                      </td>
-
-                      {/* Attendance % */}
-                      <td style={{ textAlign: 'center' }}>
-                        <span
-                          style={{
-                            fontWeight: 700,
-                            fontFamily: 'var(--font-mono)',
-                            color: item.isDefaulter ? 'var(--status-absent)' : item.attendancePct >= 90 ? 'var(--status-present)' : 'var(--navy-900)',
-                          }}
+                shownRows.map((r) => (
+                  <tr key={r.student.id} className={r.low ? 'reg-low' : ''} style={{ cursor: 'pointer' }} onClick={() => setViewing(r)}>
+                    <td className="reg-sticky" style={{ left: 0, fontWeight: 600 }}>{r.student.roll_no ?? '—'}</td>
+                    <td className="reg-sticky" style={{ left: '44px' }}>
+                      <div style={{ fontWeight: 600, color: 'var(--navy-950)' }}>{r.student.full_name}</div>
+                      <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>{r.student.admission_no}</div>
+                    </td>
+                    {r.cells.map((c, i) => {
+                      const d = reg.days[i];
+                      return (
+                        <td
+                          key={d.day}
+                          className={`reg-cell${d.isSunday && !c ? ' is-sunday' : ''}`}
+                          title={c === 'H' ? `Holiday: ${d.holiday}` : c ? `${r.student.full_name}: ${CELL_WORD[c]} on ${formatDay(d.dateKey)}` : undefined}
+                          onClick={c === 'H' ? (e) => { e.stopPropagation(); setNotice(`${formatDay(d.dateKey)} was a holiday: ${d.holiday}`); } : undefined}
                         >
-                          {item.attendancePct}%
-                        </span>
-                      </td>
-
-                      {/* Eligibility Status Badge */}
-                      <td style={{ textAlign: 'center' }}>
-                        {item.isDefaulter ? (
-                          <span
-                            style={{
-                              fontSize: '10px',
-                              fontWeight: 700,
-                              padding: '2px 7px',
-                              borderRadius: '4px',
-                              backgroundColor: 'var(--status-absent-bg)',
-                              color: 'var(--status-absent)',
-                              border: '1px solid var(--status-absent-border)',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '3px',
-                            }}
-                          >
-                            <TrendingDown size={11} /> Defaulter
-                          </span>
-                        ) : (
-                          <span
-                            style={{
-                              fontSize: '10px',
-                              fontWeight: 600,
-                              padding: '2px 7px',
-                              borderRadius: '4px',
-                              backgroundColor: 'var(--status-present-bg)',
-                              color: 'var(--status-present)',
-                              border: '1px solid var(--status-present-border)',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '3px',
-                            }}
-                          >
-                            <CheckCircle size={11} /> Regular
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })
+                          {c && c !== '-' ? <span className="reg-mark" style={CELL_STYLE[c]}>{c}</span> : <span className="reg-empty">{c}</span>}
+                        </td>
+                      );
+                    })}
+                    <td style={{ textAlign: 'center' }}>{reg.held}</td>
+                    <td style={{ textAlign: 'center', fontWeight: 700, color: 'var(--status-present)' }}>{r.present}</td>
+                    <td style={{ textAlign: 'center', color: 'var(--status-late)' }}>{r.late}</td>
+                    <td style={{ textAlign: 'center', fontWeight: 700, color: r.absent ? 'var(--status-absent)' : 'var(--text-muted)' }}>{r.absent}</td>
+                    <td style={{ textAlign: 'center', fontWeight: 700, color: r.low ? 'var(--status-absent)' : 'var(--navy-900)' }}>{r.pct === null ? '—' : `${r.pct}%`}</td>
+                  </tr>
+                ))
               )}
             </tbody>
           </table>
         </div>
       </div>
 
-      {/* 5. Student Monthly Dossier Modal */}
-      {selectedStudentForDossier && (
-        <Modal
-          isOpen={Boolean(selectedStudentForDossier)}
-          onClose={() => setSelectedStudentForDossier(null)}
-          title={`Monthly Attendance Dossier — ${selectedStudentForDossier.student.full_name}`}
-          subtitle={`Admission No: ${selectedStudentForDossier.student.admission_no} • ${MONTH_NAMES[selectedMonthIndex]} ${selectedYear}`}
-          size="md"
-          footer={
-            <div style={{ display: 'flex', justifyContent: 'flex-end', width: '100%' }}>
-              <Button variant="outline" size="sm" onClick={() => setSelectedStudentForDossier(null)}>
-                Close
-              </Button>
+      {/* Printed / PDF register (hidden on screen) */}
+      <div id="printable-monthly-register" className="print-only reg-print">
+        <DocumentHeader
+          branding={branding}
+          title="Monthly Attendance Register"
+          meta={[['Class', activeBatch ? `${activeBatch.name}${activeBatch.code ? ` (${activeBatch.code})` : ''}` : ''], ['Month', `${monthName} ${year}`], ['Students', students.length], ['Days held', reg.held], ['Minimum', `${threshold}%`]]}
+        />
+        <table>
+          <thead>
+            <tr>
+              <th>Roll</th>
+              <th className="reg-print-name">Student</th>
+              {reg.days.map((d) => (
+                <th key={d.day} className={d.holiday ? 'h' : d.isSunday ? 's' : ''}>
+                  {d.day}
+                  <br />
+                  {d.weekday.slice(0, 2)}
+                </th>
+              ))}
+              <th>P</th>
+              <th>L</th>
+              <th>A</th>
+              <th>%</th>
+            </tr>
+          </thead>
+          <tbody>
+            {reg.rows.map((r) => (
+              <tr key={r.student.id}>
+                <td>{r.student.roll_no ?? ''}</td>
+                <td className="reg-print-name">{r.student.full_name}</td>
+                {r.cells.map((c, i) => <td key={i} className={c === 'H' ? 'h' : c === 'A' ? 'a' : reg.days[i].isSunday ? 's' : ''}>{c}</td>)}
+                <td>{r.present}</td>
+                <td>{r.late}</td>
+                <td>{r.absent}</td>
+                <td className={r.low ? 'a' : ''}>{r.pct === null ? '' : `${r.pct}%`}</td>
+              </tr>
+            ))}
+            <tr className="reg-print-total">
+              <td />
+              <td className="reg-print-name">Present that day</td>
+              {reg.presentPerDay.map((n, i) => <td key={i}>{n}</td>)}
+              <td colSpan={4} />
+            </tr>
+          </tbody>
+        </table>
+        <div className="reg-print-legend">
+          P = Present &nbsp; L = Late &nbsp; A = Absent &nbsp; E = Excused &nbsp; H = Holiday &nbsp; - = not marked &nbsp; empty = no class that day
+          {reg.holidaysInMonth.length > 0 && (
+            <div>Holidays: {reg.holidaysInMonth.map((d) => `${d.day} ${monthName} (${d.holiday})`).join(', ')}</div>
+          )}
+        </div>
+        <DocumentFooter signatures={['Class Teacher', 'Principal']} />
+      </div>
+
+      {/* Choose paper direction */}
+      <Modal isOpen={pdfOpen} onClose={() => setPdfOpen(false)} title="Print or save as PDF" size="sm">
+        <p style={{ fontSize: '13px', color: 'var(--text-secondary)', marginBottom: '14px' }}>
+          The whole month of {activeBatch?.name} on one A4 page. The PDF is saved in your Downloads folder and opens, ready to print or send.
+        </p>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+          <button type="button" className="reg-paper" onClick={() => printPdf('landscape')}>
+            <span className="reg-paper-shape" style={{ width: '64px', height: '46px' }} />
+            <strong>Landscape</strong>
+            <span>Wide page, easier to read (recommended)</span>
+          </button>
+          <button type="button" className="reg-paper" onClick={() => printPdf('portrait')}>
+            <span className="reg-paper-shape" style={{ width: '46px', height: '64px' }} />
+            <strong>Portrait</strong>
+            <span>Tall page, smaller letters</span>
+          </button>
+        </div>
+      </Modal>
+
+      {/* Holiday on/off for one date */}
+      <Modal isOpen={Boolean(holidayDay)} onClose={() => setHolidayDay(null)} title={holidayDay ? formatDay(holidayDay.dateKey) : ''} size="sm">
+        {holidayDay && (holidayDay.holiday ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <p style={{ fontSize: '13px' }}>This day is a holiday: <strong>{holidayDay.holiday}</strong>. No attendance can be taken on it.</p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+              <Button variant="outline" size="sm" onClick={() => setHolidayDay(null)}>Close</Button>
+              <Button variant="danger" size="sm" onClick={() => saveHoliday(true)}>Remove holiday</Button>
             </div>
-          }
+          </div>
+        ) : markedOnHoliday ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <p style={{ fontSize: '13px' }}>
+              Attendance is already saved for {activeBatch?.name} on this day, so it cannot become a holiday. If the attendance was a mistake, correct it on the Daily Attendance tab first.
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <Button variant="outline" size="sm" onClick={() => setHolidayDay(null)}>OK</Button>
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={(e) => { e.preventDefault(); saveHoliday(false); }} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <p style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
+              Make this day a holiday for the whole school. Teachers will not be able to take attendance on it, on the PC or on their phones.
+            </p>
+            <div>
+              <label className="form-label">Holiday name</label>
+              <input className="form-input" value={holidayName} onChange={(e) => setHolidayName(e.target.value)} placeholder="e.g. Diwali" maxLength={60} autoFocus />
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+              <Button variant="outline" size="sm" type="button" onClick={() => setHolidayDay(null)}>Cancel</Button>
+              <Button variant="primary" size="sm" type="submit">Make holiday</Button>
+            </div>
+          </form>
+        ))}
+      </Modal>
+
+      {/* One student's month */}
+      {viewing && (
+        <Modal
+          isOpen
+          onClose={() => setViewing(null)}
+          title={viewing.student.full_name}
+          subtitle={`Roll ${viewing.student.roll_no ?? '—'} • Admission ${viewing.student.admission_no || '—'} • ${monthName} ${year}`}
+          size="md"
+          footer={<div style={{ display: 'flex', justifyContent: 'flex-end', width: '100%' }}><Button variant="outline" size="sm" onClick={() => setViewing(null)}>Close</Button></div>}
         >
           {(() => {
-            const { student, totalSessions, presentCount, lateCount, absentCount, excusedCount, attendancePct, isDefaulter } =
-              selectedStudentForDossier;
-            const parent = student.parent_students?.[0]?.parents;
-            const studentMap = monthlyAttendanceMap[student.id] || {};
-
-            // Collect all missed sessions (Absent / Late)
-            const missedDates = [];
-            sessionDates.forEach((dateKey) => {
-              const st = studentMap[dateKey];
-              if (st === 'Absent' || st === 'Late' || st === 'Excused') {
-                missedDates.push({ date: dateKey, status: st });
-              }
-            });
-
+            const parent = viewing.student.parent_students?.[0]?.parents;
+            const missed = reg.days.map((d, i) => ({ d, c: viewing.cells[i] })).filter(({ c }) => c === 'A' || c === 'L' || c === 'E');
             return (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                {/* Profile Overview Card */}
-                <div
-                  style={{
-                    padding: '14px',
-                    backgroundColor: 'var(--bg-subtle)',
-                    borderRadius: '6px',
-                    border: '1px solid var(--border-subtle)',
-                    display: 'grid',
-                    gridTemplateColumns: '1fr 1fr',
-                    gap: '10px',
-                    fontSize: '12px',
-                  }}
-                >
-                  <div>
-                    <span style={{ color: 'var(--text-muted)' }}>Student Ward:</span>
-                    <div style={{ fontWeight: 700, color: 'var(--navy-950)', marginTop: '2px' }}>
-                      {student.full_name}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '8px', textAlign: 'center' }}>
+                  {[['Present', viewing.present, 'var(--status-present)'], ['Late', viewing.late, 'var(--status-late)'], ['Absent', viewing.absent, 'var(--status-absent)'], ['Attendance', viewing.pct === null ? '—' : `${viewing.pct}%`, viewing.low ? 'var(--status-absent)' : 'var(--navy-950)']].map(([label, value, color]) => (
+                    <div key={label} className="reg-stat" style={{ borderTopColor: color }}>
+                      <div className="reg-stat-label">{label}</div>
+                      <div className="reg-stat-value" style={{ color }}>{value}</div>
                     </div>
-                  </div>
-
-                  <div>
-                    <span style={{ color: 'var(--text-muted)' }}>Roll / Admission:</span>
-                    <div style={{ fontWeight: 600, color: 'var(--navy-950)', marginTop: '2px' }}>
-                      {student.roll_no || '—'} / {student.admission_no}
-                    </div>
-                  </div>
-
-                  <div>
-                    <span style={{ color: 'var(--text-muted)' }}>Linked Guardian:</span>
-                    <div style={{ fontWeight: 600, color: 'var(--navy-950)', marginTop: '2px' }}>
-                      {parent?.full_name || 'No guardian linked'} {parent?.relationship ? `(${parent.relationship})` : ''}
-                    </div>
-                  </div>
-
-                  <div>
-                    <span style={{ color: 'var(--text-muted)' }}>Guardian Telegram:</span>
-                    <div style={{ marginTop: '2px' }}>
-                      {parent?.is_verified && parent?.telegram_chat_id ? (
-                        <span style={{ color: 'var(--status-present)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                          <ShieldCheck size={13} /> Verified ({parent.telegram_chat_id})
-                        </span>
-                      ) : (
-                        <span style={{ color: 'var(--text-muted)' }}>Unverified / Not Linked</span>
-                      )}
-                    </div>
-                  </div>
+                  ))}
                 </div>
-
-                {/* Monthly Performance Stats */}
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(4, 1fr)',
-                    gap: '8px',
-                    textAlign: 'center',
-                  }}
-                >
-                  <div style={{ padding: '10px', backgroundColor: '#ffffff', border: '1px solid var(--border-subtle)', borderRadius: '5px' }}>
-                    <div style={{ fontSize: '10px', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Present</div>
-                    <div style={{ fontSize: '18px', fontWeight: 700, color: 'var(--status-present)' }}>{presentCount}</div>
-                  </div>
-                  <div style={{ padding: '10px', backgroundColor: '#ffffff', border: '1px solid var(--border-subtle)', borderRadius: '5px' }}>
-                    <div style={{ fontSize: '10px', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Late</div>
-                    <div style={{ fontSize: '18px', fontWeight: 700, color: 'var(--status-late)' }}>{lateCount}</div>
-                  </div>
-                  <div style={{ padding: '10px', backgroundColor: '#ffffff', border: '1px solid var(--border-subtle)', borderRadius: '5px' }}>
-                    <div style={{ fontSize: '10px', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Absent</div>
-                    <div style={{ fontSize: '18px', fontWeight: 700, color: 'var(--status-absent)' }}>{absentCount}</div>
-                  </div>
-                  <div style={{ padding: '10px', backgroundColor: '#ffffff', border: '1px solid var(--border-subtle)', borderRadius: '5px' }}>
-                    <div style={{ fontSize: '10px', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Rate %</div>
-                    <div style={{ fontSize: '18px', fontWeight: 700, color: isDefaulter ? 'var(--status-absent)' : 'var(--navy-950)' }}>
-                      {attendancePct}%
-                    </div>
-                  </div>
-                </div>
-
-                {/* Defaulter Alert Message */}
-                {isDefaulter && (
-                  <div
-                    style={{
-                      padding: '10px 14px',
-                      backgroundColor: 'var(--status-absent-bg)',
-                      border: '1px solid var(--status-absent-border)',
-                      borderRadius: '5px',
-                      color: 'var(--status-absent)',
-                      fontSize: '12px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '8px',
-                    }}
-                  >
-                    <AlertTriangle size={16} />
-                    <span>
-                      <strong>Minimum Standard Alert:</strong> Attendance is currently {attendancePct}%, below the required {threshold}% threshold.
-                    </span>
+                {viewing.low && (
+                  <div className="reg-banner reg-banner-error">
+                    <AlertTriangle size={16} /> <span>Attendance is {viewing.pct}%, below the minimum of {threshold}%.</span>
                   </div>
                 )}
-
-                {/* Specific Dates Absent/Late */}
+                <div style={{ fontSize: '13px' }}>
+                  Parent: <strong>{parent?.full_name || 'Not added'}</strong>
+                  {parent?.phone ? ` • ${parent.phone}` : ''}
+                  {parent ? (parent.is_verified && parent.telegram_chat_id ? ' • Telegram connected' : ' • Telegram not connected') : ''}
+                </div>
                 <div>
-                  <h4 style={{ fontSize: '12px', fontWeight: 700, color: 'var(--navy-950)', marginBottom: '8px' }}>
-                    Session Variance Log ({missedDates.length} Events)
-                  </h4>
-                  {missedDates.length === 0 ? (
-                    <div style={{ fontSize: '12px', color: 'var(--status-present)', padding: '10px', backgroundColor: 'var(--status-present-bg)', borderRadius: '4px' }}>
-                      ✨ Perfect attendance recorded for this month with zero absences or delays!
-                    </div>
+                  <div style={{ fontSize: '12px', fontWeight: 700, marginBottom: '6px' }}>Days absent, late or excused ({missed.length})</div>
+                  {missed.length === 0 ? (
+                    <div className="reg-banner reg-banner-ok">Came every day this month.</div>
                   ) : (
-                    <div style={{ maxHeight: '160px', overflowY: 'auto', border: '1px solid var(--border-subtle)', borderRadius: '5px' }}>
-                      <table style={{ width: '100%', fontSize: '12px', borderCollapse: 'collapse' }}>
-                        <tbody>
-                          {missedDates.map((item, idx) => (
-                            <tr key={idx} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
-                              <td style={{ padding: '6px 10px', color: 'var(--text-secondary)' }}>{item.date}</td>
-                              <td style={{ padding: '6px 10px', textAlign: 'right' }}>
-                                <Badge status={item.status} />
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                    <div style={{ maxHeight: '180px', overflowY: 'auto', border: '1px solid var(--border-subtle)', borderRadius: '6px' }}>
+                      {missed.map(({ d, c }) => (
+                        <div key={d.day} style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 10px', borderBottom: '1px solid var(--border-subtle)', fontSize: '12px' }}>
+                          <span>{formatDay(d.dateKey)}</span>
+                          <Badge status={CELL_WORD[c]} />
+                        </div>
+                      ))}
                     </div>
                   )}
                 </div>

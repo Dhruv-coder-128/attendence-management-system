@@ -41,6 +41,17 @@ test('saving marks again changes the same row', async () => {
   assert.equal(data[0].marks_obtained, 75);
 });
 
+test('deleting a student removes their records; a class with students cannot be deleted', async () => {
+  await from('students').insert([{ id: 's9', full_name: 'Gone', batch_id: 'b9' }]);
+  await from('batches').insert([{ id: 'b9', name: 'Class 9', code: 'STD9' }]);
+  await from('attendance').insert([{ id: 'a9', student_id: 's9', date: '2026-01-01', status: 'Present' }]);
+  const refused = await from('batches').delete().eq('id', 'b9');
+  assert.match(refused.error.message, /still in this class/);
+  await from('students').delete().eq('id', 's9');
+  assert.equal((await from('attendance').select('*').eq('student_id', 's9')).data.length, 0);
+  assert.equal((await from('batches').delete().eq('id', 'b9')).error, null);
+});
+
 test('exams and results carry their class', async () => {
   await from('courses').insert([{ id: 'c1', name: 'Class 8', code: 'STD8' }]);
   await from('batches').insert([{ id: 'b1', name: 'Class 8 A', code: 'STD8-A', course_id: 'c1' }]);

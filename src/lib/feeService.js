@@ -163,6 +163,48 @@ export function computeFeeStatus(totalAmount, paidAmount, schedule = [], nextDue
 }
 
 /**
+ * Sets (or corrects) a student's total fee for the year. Money already paid is kept; an existing
+ * installment plan is stretched to the new total.
+ */
+export async function setStudentTotalFee(studentId, totalFee) {
+  const total = Math.max(0, Math.round(Number(totalFee) || 0));
+  const { data: student, error: sErr } = await supabase.from('students').select('fee_paid').eq('id', studentId).maybeSingle();
+  if (sErr) throw sErr;
+  const { data: records, error: rErr } = await supabase.from('student_fees').select('*').eq('student_id', studentId);
+  if (rErr) throw rErr;
+
+  const alreadyPaid = Math.max(Number(student?.fee_paid) || 0, ...(records || []).map((r) => Number(r.paid_amount) || 0));
+  if (total < alreadyPaid) throw new Error('The total fee cannot be less than the amount already paid.');
+
+  let status = computeFeeStatus(total, alreadyPaid).status;
+  let nextDue = null;
+  for (const rec of records || []) {
+    const paid = Number(rec.paid_amount) || 0;
+    const old = rec.installment_schedule || [];
+    const oldSum = old.reduce((sum, i) => sum + (Number(i.amount) || 0), 0);
+    let assigned = 0;
+    let credit = paid;
+    const schedule = oldSum > 0 ? old.map((inst, idx) => {
+      const amount = idx === old.length - 1 ? total - assigned : Math.round(((Number(inst.amount) || 0) * total) / oldSum);
+      assigned += amount;
+      const got = Math.min(amount, credit);
+      credit -= got;
+      const overdue = inst.due_date && inst.due_date < new Date().toISOString().split('T')[0];
+      return { ...inst, amount, paid_amount: got, status: got >= amount && amount > 0 ? 'paid' : overdue ? 'overdue' : got > 0 ? 'partial' : 'pending' };
+    }) : [];
+    nextDue = schedule.find((i) => i.status !== 'paid')?.due_date || null;
+    status = computeFeeStatus(total, paid, schedule, nextDue).status;
+    const { error } = await supabase
+      .from('student_fees')
+      .update({ total_amount: total, paid_amount: paid, pending_amount: total - paid, installment_schedule: schedule, next_due_date: nextDue, status })
+      .eq('id', rec.id);
+    if (error) throw error;
+  }
+  const { error } = await supabase.from('students').update({ tuition_fee: total, fee_status: status, fee_due_date: nextDue }).eq('id', studentId);
+  if (error) throw error;
+}
+
+/**
  * Fetches fee record for a student from public.student_fees (with resilient fallback)
  */
 export async function getStudentFeeRecord(student, course) {
@@ -375,6 +417,9 @@ export async function recordFeePayment(param1, ...rest) {
     existingFeeRecord?.total_amount ??
     0
   ) || 0;
+
+  // Without a total, a payment would be saved as zero: ask for the fee instead of losing the money entry
+  if (totalAmount <= 0) throw new Error("Set this student's total course fee first, then record the payment.");
 
   const currentPaid = Number(
     dbFeeRecord?.paid_amount ??

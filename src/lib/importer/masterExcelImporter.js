@@ -36,12 +36,17 @@ function generateCourseCode(courseName) {
 /**
  * Generates batch code from batch name
  */
-function generateBatchCode(batchName) {
-  if (!batchName) return 'BATCH-01';
-  const clean = batchName.toUpperCase().replace(/[^A-Z0-9\s]/g, '').trim();
-  const parts = clean.split(/\s+/).filter(Boolean);
-  if (parts.length === 1) return parts[0].slice(0, 10);
-  return parts.map((p) => p.slice(0, 4)).join('-').slice(0, 12);
+export function generateBatchCode(batchName, used = new Set()) {
+  const parts = String(batchName || '').toUpperCase().replace(/[^A-Z0-9\s]/g, ' ').trim().split(/\s+/).filter(Boolean);
+  // Keep the division letter at the end ("Class 7 - Division A" -> CLAS-7-A): it must never be cut off
+  const tail = parts.length > 1 && parts[parts.length - 1].length <= 2 ? parts.pop() : '';
+  const words = parts.filter((p) => !/^(DIV|DIVISION|DIVITION|SEC|SECTION)$/.test(p));
+  const base = (words.length === 1 ? words[0].slice(0, 10) : words.map((p) => p.slice(0, 4)).join('-').slice(0, 12)) || 'BATCH';
+  const first = tail ? `${base}-${tail}` : base;
+  let code = first;
+  for (let n = 2; used.has(code); n++) code = `${first}-${n}`; // two classes must never share a code
+  used.add(code);
+  return code;
 }
 
 /**
@@ -139,9 +144,8 @@ export async function parseMasterSpreadsheet(file) {
     // Flexible column mappings using substring-aware matcher
     const studentName = findValue(normalizedRow, ['studentfullname', 'studentname', 'fullname', 'name', 'student']);
     const rollNo = findValue(normalizedRow, ['rollnumber', 'rollno', 'classroll', 'rollnum', 'roll']);
-    const admissionNo =
-      findValue(normalizedRow, ['admissionnumber', 'admissionno', 'admissionid', 'admno', 'grnumber', 'grno', 'studentid', 'enrollmentno']) ||
-      `ADM-${new Date().getFullYear()}-${String(rowNum).padStart(4, '0')}`;
+    const givenAdmissionNo = findValue(normalizedRow, ['admissionnumber', 'admissionno', 'admissionid', 'admno', 'grnumber', 'grno', 'studentid', 'enrollmentno']);
+    const admissionNo = givenAdmissionNo || `ADM-${new Date().getFullYear()}-${String(rowNum).padStart(4, '0')}`;
 
     const courseName =
       findValue(normalizedRow, ['coursename', 'course', 'stream', 'standard', 'class', 'grade']) ||
@@ -166,7 +170,7 @@ export async function parseMasterSpreadsheet(file) {
       findValue(normalizedRow, ['batchtiming', 'timing', 'schedule', 'time', 'shift']) ||
       '08:00 AM – 11:00 AM';
 
-    const gender = findValue(normalizedRow, ['gender', 'sex']) || 'Other';
+    const gender = findValue(normalizedRow, ['gender', 'sex']) || ''; // never assume
     const studentPhone = findValue(normalizedRow, ['studentphone', 'studentmobile', 'phone', 'mobile', 'contact']);
     const studentEmail = findValue(normalizedRow, ['studentemail', 'email', 'mail']);
 
@@ -209,6 +213,7 @@ export async function parseMasterSpreadsheet(file) {
       studentName,
       rollNo: rollNo || String(parsedRows.length + 1),
       admissionNo,
+      autoAdmission: !givenAdmissionNo,
       courseName,
       batchName,
       batchTiming,
@@ -216,7 +221,7 @@ export async function parseMasterSpreadsheet(file) {
         ? 'Male'
         : ['female', 'f'].includes(gender.toLowerCase())
         ? 'Female'
-        : 'Other',
+        : gender ? 'Other' : '',
       studentPhone,
       studentEmail,
       guardianName,
@@ -244,6 +249,34 @@ export async function parseMasterSpreadsheet(file) {
   };
 }
 
+/** Leaves out students the school already has, so the same (or an updated) sheet can be imported again safely. */
+async function withoutExistingStudents(rows) {
+  const [{ data: students }, { data: batches }] = await Promise.all([
+    supabase.from('students').select('admission_no, full_name, roll_no, batch_id'),
+    supabase.from('batches').select('id, name'),
+  ]);
+  const batchName = new Map((batches || []).map((b) => [b.id, b.name]));
+  const norm = (v) => String(v ?? '').trim().toLowerCase();
+  const person = (name, roll, batch) => `${norm(name)}|${norm(roll)}|${norm(batch)}`;
+  const taken = new Set((students || []).map((s) => norm(s.admission_no)));
+  const people = new Set((students || []).map((s) => person(s.full_name, s.roll_no, batchName.get(s.batch_id))));
+  const fresh = [];
+  for (const row of rows) {
+    let { admissionNo } = row;
+    if (row.autoAdmission) {
+      // The sheet has no admission numbers: recognise the student by name, roll and class instead
+      if (people.has(person(row.studentName, row.rollNo, row.batchName))) continue;
+      for (let n = 2; taken.has(norm(admissionNo)); n++) admissionNo = `${row.admissionNo}-${n}`;
+    } else if (taken.has(norm(admissionNo))) {
+      continue;
+    }
+    taken.add(norm(admissionNo));
+    people.add(person(row.studentName, row.rollNo, row.batchName));
+    fresh.push({ ...row, admissionNo });
+  }
+  return { rows: fresh, skipped: rows.length - fresh.length };
+}
+
 /**
  * Commits the parsed master spreadsheet into the database in one unified transactional pipeline
  */
@@ -263,10 +296,16 @@ export async function commitMasterSpreadsheetData(parseResult, { onProgress = ()
     };
   }
 
-  const parsedRows = Array.isArray(parseResult) ? parseResult : parseResult?.parsedRows;
+  let parsedRows = Array.isArray(parseResult) ? parseResult : parseResult?.parsedRows;
   if (!parsedRows || parsedRows.length === 0) {
     throw new Error('No valid records to import.');
   }
+
+  const { rows: newRows, skipped } = await withoutExistingStudents(parsedRows);
+  if (newRows.length === 0) {
+    throw new Error(`All ${skipped} students in this file are already in the system. Nothing was added.`);
+  }
+  parsedRows = newRows;
 
   onProgress({ phase: 'analyzing', message: 'Configuring courses & academic streams...', percent: 15 });
 
@@ -310,12 +349,13 @@ export async function commitMasterSpreadsheetData(parseResult, { onProgress = ()
 
   const { data: existingBatches } = await supabase.from('batches').select('id, name, code, course_id');
   const batchMap = new Map((existingBatches || []).map((b) => [b.name.toLowerCase().trim(), b]));
+  const usedCodes = new Set((existingBatches || []).map((b) => String(b.code || '').toUpperCase()));
 
   for (const [, info] of uniqueBatchKeys.entries()) {
     const key = info.batchName.toLowerCase().trim();
     if (!batchMap.has(key)) {
       const course = courseMap.get(info.courseName.toLowerCase().trim());
-      const batchCode = generateBatchCode(info.batchName);
+      const batchCode = generateBatchCode(info.batchName, usedCodes);
 
       const { data: newBatch, error: bErr } = await supabase
         .from('batches')

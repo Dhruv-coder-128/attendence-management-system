@@ -17,7 +17,7 @@ export default function TopNav({
       case 'students':
         return 'Students';
       case 'batches':
-        return 'Batches';
+        return 'Classes';
       case 'attendance':
         return 'Attendance';
       case 'parents':

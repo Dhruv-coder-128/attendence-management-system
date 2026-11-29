@@ -428,3 +428,4 @@
   .tm-chip span { font-size: 9.5px; }
   .tm-bulk button { font-size: 12px; }
 }
+.tm-holiday { margin-top: 12px; position: relative; z-index: 1; padding: 10px 12px; border-radius: 10px; background: #fef3c7; color: #92400e; font-size: 13px; font-weight: 700; }

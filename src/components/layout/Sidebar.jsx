@@ -4,7 +4,6 @@ import {
   Users,
   BookOpen,
   CalendarCheck,
-  UserCheck,
   CreditCard,
   Award,
   Bell,
@@ -12,7 +11,6 @@ import {
   LogOut,
   ShieldCheck,
   Shield,
-  ShieldAlert,
   FileSpreadsheet,
   BarChart3,
 } from 'lucide-react';
@@ -40,7 +38,7 @@ export default function Sidebar({
     user?.user_metadata?.full_name ||
     user?.email?.split('@')[0] ||
     branding.owner_name ||
-    'Institution Administrator';
+    'Owner';
 
   const isPersonalDev =
     rawStaffName.toLowerCase().includes('dhruv') ||
@@ -48,7 +46,7 @@ export default function Sidebar({
     (user?.email || '').toLowerCase().includes('dushah');
 
   const staffName = isPersonalDev
-    ? (branding.owner_name || 'Institution Administrator')
+    ? (branding.owner_name || 'Owner')
     : rawStaffName;
 
   const userRole = (currentUserProfile?.role || user?.role || 'owner').toLowerCase();
@@ -80,7 +78,7 @@ export default function Sidebar({
     },
     {
       id: 'batches',
-      label: 'Batches',
+      label: 'Classes',
       icon: BookOpen,
       badge: counts.batches !== undefined ? String(counts.batches) : '0',
       permission: 'manage_batches',
@@ -91,12 +89,6 @@ export default function Sidebar({
       icon: CalendarCheck,
       badge: 'Live',
       permission: 'view_attendance',
-    },
-    {
-      id: 'parents',
-      label: 'Parents',
-      icon: UserCheck,
-      permission: 'manage_parents',
     },
     {
       id: 'fees',
@@ -119,17 +111,15 @@ export default function Sidebar({
     },
     {
       id: 'reports',
-      label: 'Reports & Analytics',
+      label: 'Reports',
       icon: BarChart3,
-      badge: 'Hub',
-      permission: null,
+      permission: 'view_reports',
     },
     {
       id: 'import',
       label: 'Import Data',
       icon: FileSpreadsheet,
-      badge: 'Hub',
-      permission: null,
+      permission: 'import_data',
     },
     {
       id: 'settings',
@@ -182,7 +172,7 @@ export default function Sidebar({
         {/* Navigation Section */}
         <nav className="sidebar-nav">
           <div className="nav-section-title">Navigation</div>
-          {allNavItems.map((item) => {
+          {allNavItems.filter((item) => hasPermission(currentUserProfile, item.permission)).map((item) => {
             const Icon = item.icon;
             const isActive = activePage === item.id;
             return (

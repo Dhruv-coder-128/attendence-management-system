@@ -8,7 +8,6 @@ import TeacherAttendancePage from './pages/TeacherAttendancePage';
 // Code-split secondary pages to optimize initial bundle size for Desktop EXE and Android APK
 const StudentsPage = lazy(() => import('./pages/StudentsPage'));
 const BatchesPage = lazy(() => import('./pages/BatchesPage'));
-const ParentsPage = lazy(() => import('./pages/ParentsPage'));
 const FeesPage = lazy(() => import('./pages/FeesPage'));
 const ExamsPage = lazy(() => import('./pages/ExamsPage'));
 const NotificationsPage = lazy(() => import('./pages/NotificationsPage'));
@@ -19,6 +18,8 @@ const ParentPortalPage = lazy(() => import('./pages/ParentPortalPage'));
 
 import { supabase, isSupabaseConfigured, reinitializeSupabaseClient, setStoredAuthUser } from './lib/supabase';
 import { fetchUserProfile, hasPermission, getFallbackStaffProfile } from './lib/authService';
+import { ProfileContext, PAGE_PERMISSION } from './lib/permissions';
+import { leavePage } from './lib/leaveGuard';
 import { validateLicense, isTauriDesktop, getStoredLicense } from './lib/licenseService';
 import SchoolActivationModal from './components/license/SchoolActivationModal';
 import DraggableTrialCapsule from './components/license/DraggableTrialCapsule';
@@ -177,6 +178,13 @@ export default function App() {
     }
     try {
       const profile = await fetchUserProfile(authUser);
+      if (profile?.is_active === false) {
+        // The owner switched this login off: sign out now instead of at the next start
+        setStoredAuthUser(null);
+        setUser(null);
+        setCurrentUserProfile(null);
+        return;
+      }
       setCurrentUserProfile(profile);
     } catch {
       const role = authUser.app_metadata?.role || authUser.role || 'moderator';
@@ -288,6 +296,14 @@ export default function App() {
 
   // Navigation Handler with Notification Read Tracking
   const handleNavigate = (page) => {
+    if (page !== activePage) {
+      leavePage(() => goToPage(page)); // a page with unsaved changes asks first
+      return;
+    }
+    goToPage(page);
+  };
+
+  const goToPage = (page) => {
     if (page === 'notifications') {
       try {
         localStorage.setItem('sms_last_viewed_notifications', new Date().toISOString());
@@ -295,6 +311,7 @@ export default function App() {
       setCounts((prev) => ({ ...prev, notifications: 0 }));
     }
     setActivePage(page);
+    if (user) loadProfile(user); // picks up permission changes the owner made since this person logged in
   };
 
   // Broadcast Notification Log Handler
@@ -367,7 +384,7 @@ export default function App() {
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px', color: '#cbd5e1' }}>
           <RefreshCw size={16} className="animate-spin" />
-          <span>Verifying Administrative Session &amp; License...</span>
+          <span>Opening...</span>
         </div>
       </div>
     );
@@ -478,8 +495,9 @@ export default function App() {
 
       {isDesktopExe && <SetupWizard onNavigate={handleNavigate} />}
 
+      <ProfileContext.Provider value={currentUserProfile}>
       <AppLayout
-        activePage={activePage}
+        activePage={activePage === 'parents' ? 'students' : activePage}
         onNavigate={handleNavigate}
         onLogout={handleLogout}
         user={user}
@@ -498,6 +516,16 @@ export default function App() {
             </div>
           }
         >
+          {PAGE_PERMISSION[activePage] && !hasPermission(currentUserProfile, PAGE_PERMISSION[activePage]) ? (
+            currentUserProfile ? (
+              <div className="erp-card" style={{ padding: '40px 24px', textAlign: 'center', maxWidth: '520px', margin: '40px auto' }}>
+                <div style={{ fontSize: '18px', fontWeight: 700, color: 'var(--navy-950)' }}>You do not have access to this page</div>
+                <div style={{ fontSize: '13px', color: 'var(--text-muted)', marginTop: '8px' }}>
+                  Ask the owner to allow it in Settings → Team and Access.
+                </div>
+              </div>
+            ) : null
+          ) : (<>
           {activePage === 'dashboard' && (
             <DashboardPage
               onNavigate={handleNavigate}
@@ -505,8 +533,8 @@ export default function App() {
             />
           )}
 
-          {activePage === 'students' && (
-            <StudentsPage onRefreshCounts={refreshCounts} />
+          {(activePage === 'students' || activePage === 'parents') && (
+            <StudentsPage key={activePage} initialTab={activePage} onRefreshCounts={refreshCounts} onSendNotice={() => handleNavigate('notifications')} />
           )}
 
           {activePage === 'batches' && (
@@ -515,13 +543,6 @@ export default function App() {
 
           {activePage === 'attendance' && (
             <AttendancePage onRefreshCounts={refreshCounts} />
-          )}
-
-          {activePage === 'parents' && (
-            <ParentsPage
-              onSendNotice={() => handleNavigate('notifications')}
-              onRefreshCounts={refreshCounts}
-            />
           )}
 
           {activePage === 'fees' && (
@@ -559,8 +580,10 @@ export default function App() {
           {activePage === 'parent-portal' && (
             <ParentPortalPage />
           )}
+          </>)}
         </Suspense>
       </AppLayout>
+      </ProfileContext.Provider>
 
       {/* Activation / License Management Modal */}
       <SchoolActivationModal

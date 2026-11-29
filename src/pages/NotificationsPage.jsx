@@ -62,12 +62,12 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
   // Composer Modal State
   const [isComposerOpen, setIsComposerOpen] = useState(false);
   const [template, setTemplate] = useState('attendance');
-  const [title, setTitle] = useState('Daily Morning Absentee Roll Call Notice');
+  const [title, setTitle] = useState('Daily Morning Absentee Attendance Notice');
   const [message, setMessage] = useState(
-    'Dear Parent, Your ward was marked absent for the 06:30 AM morning session on 09-Oct-2026. Please contact academy reception to confirm whereabouts.'
+    'Dear Parent, Your child was marked absent for the 06:30 AM morning session on 09-Oct-2026. Please contact academy reception to confirm whereabouts.'
   );
   const [channel, setChannel] = useState('Telegram Bot');
-  const [audience, setAudience] = useState('Absentee Guardians (Today)');
+  const [audience, setAudience] = useState('Absentee Parents (Today)');
 
   // Multi-attachment Media State (Photos, PDF Documents, Videos)
   const [mediaFiles, setMediaFiles] = useState([]); // [{ id, file, type, name, size, dataUrl }, ...]
@@ -212,7 +212,7 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
 
       setDispatchLogs(hydratedLogs);
     } catch (err) {
-      console.error('Failed to load dispatch logs:', err);
+      console.error('Failed to load send logs:', err);
     } finally {
       setLoadingLogs(false);
     }
@@ -252,21 +252,21 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
   const handleTemplateChange = (tpl) => {
     setTemplate(tpl);
     if (tpl === 'attendance') {
-      setTitle('Daily Morning Absentee Roll Call Notice');
+      setTitle('Daily Morning Absentee Attendance Notice');
       setMessage(
-        'Dear Parent, Your ward was marked absent for the 06:30 AM morning session on 09-Oct-2026. Please contact academy reception to confirm whereabouts.'
+        'Dear Parent, Your child was marked absent for the 06:30 AM morning session on 09-Oct-2026. Please contact academy reception to confirm whereabouts.'
       );
-      setAudience('Absentee Guardians (Today)');
+      setAudience('Absentee Parents (Today)');
     } else if (tpl === 'reschedule') {
-      setTitle('Batch Schedule Reschedule Notice');
+      setTitle('Class Schedule Reschedule Notice');
       setMessage(
-        'Attention Grade 12 JEE Batch: Mechanics Lecture tomorrow will commence at 07:00 AM instead of 06:30 AM due to laboratory calibration.'
+        'Attention Grade 12 JEE Class: Mechanics Lecture tomorrow will commence at 07:00 AM instead of 06:30 AM due to laboratory calibration.'
       );
-      setAudience('Grade 12 JEE Students & Guardians');
+      setAudience('Grade 12 JEE Students & Parents');
     } else if (tpl === 'fee') {
       setTitle('Term 1 Tuition Installment Reminder');
       setMessage(
-        'Dear Guardian, Friendly reminder that Term 1 tuition installment reconciliation date is 15-Oct-2026. Kindly disregard if already cleared.'
+        'Dear Parent, Friendly reminder that Term 1 tuition installment reconciliation date is 15-Oct-2026. Kindly disregard if already cleared.'
       );
       setAudience('Pending Fee Accounts');
     } else if (tpl === 'birthday') {
@@ -274,11 +274,11 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
       setMessage(
         'Happy Birthday! 🎂 Wishing you a wonderful year filled with learning, achievements, and joy. From all teachers and staff.'
       );
-      setAudience('Birthday Celebrants & Guardians');
+      setAudience('Birthday Celebrants & Parents');
     } else {
       setTitle('General Academy Academic Notice');
       setMessage(
-        'All Batches: Academy study halls will remain open until 09:30 PM this weekend for exam preparation.'
+        'All Classes: Academy study halls will remain open until 09:30 PM this weekend for exam preparation.'
       );
       setAudience('All Registered Academy Students');
     }
@@ -413,7 +413,7 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
     if (channel === 'Telegram Bot') {
       setIsDispatching(true);
       setDispatchFeedback(null);
-      setDispatchProgress({ current: 0, total: 1, parentName: 'Initializing Gateway...' });
+      setDispatchProgress({ current: 0, total: 1, parentName: 'Starting...' });
 
       try {
         const primaryMedia = mediaFiles[0] || (mediaFile ? { file: mediaFile, type: mediaType, name: mediaFile.name, dataUrl: mediaPreview } : null);
@@ -438,7 +438,7 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
           recipientsCount: result.deliveredCount || 0,
           totalTargeted: result.totalRecipients || 0,
           sentAt: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
-          status: result.success ? `Delivered (${result.deliveredCount} guardians)` : 'Failed',
+          status: result.success ? `Delivered (${result.deliveredCount} parents)` : 'Failed',
           sender: 'Director Desk',
           mediaType: primaryMedia?.type || null,
           mediaName: primaryMedia?.name || null,
@@ -455,13 +455,13 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
         onBroadcast(newLog);
 
         if (result.success) {
-          alert(`✅ Broadcast delivered successfully to ${result.deliveredCount} verified guardian(s) via Telegram Bot API!`);
+          alert(`✅ Broadcast delivered successfully to ${result.deliveredCount} verified parent(s) via Telegram Bot API!`);
           setIsComposerOpen(false);
           handleClearAllMedia();
         } else {
           setDispatchFeedback({
             success: false,
-            message: result.error || 'Failed to dispatch telegram broadcast.',
+            message: result.error || 'Failed to send telegram broadcast.',
             errors: result.errors,
           });
         }
@@ -501,7 +501,7 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
       alert(`Re-dispatch is only available for Telegram Bot gateway.`);
       return;
     }
-    if (!confirm(`Re-dispatch broadcast "${broadcastItem.title}" to all verified guardians now?`)) {
+    if (!confirm(`Re-dispatch broadcast "${broadcastItem.title}" to all verified parents now?`)) {
       return;
     }
 
@@ -514,17 +514,17 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
       });
 
       if (result.success) {
-        alert(`✅ Broadcast re-dispatched to ${result.deliveredCount} guardians!`);
+        alert(`✅ Broadcast re-dispatched to ${result.deliveredCount} parents!`);
         // Update item in local list
         const updated = {
           ...broadcastItem,
-          status: `Delivered (${result.deliveredCount} guardians)`,
+          status: `Delivered (${result.deliveredCount} parents)`,
           sentAt: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
           recipientsCount: result.deliveredCount,
         };
         onBroadcast(updated);
       } else {
-        alert(`❌ Dispatch failed: ${result.error}`);
+        alert(`❌ Send failed: ${result.error}`);
       }
     } catch (err) {
       alert(`Error re-dispatching: ${err.message}`);
@@ -548,7 +548,7 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
 
   const broadcastColumns = [
     {
-      header: 'Broadcast Notice Title',
+      header: 'Notice title',
       key: 'title',
       render: (item) => (
         <div>
@@ -595,7 +595,7 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
       render: (item) => <Badge status={item.category} />,
     },
     {
-      header: 'Gateway Channel',
+      header: 'Send by',
       key: 'channel',
       render: (item) => (
         <span
@@ -615,10 +615,10 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
     {
       header: 'Recipients',
       key: 'recipientsCount',
-      render: (item) => <strong>{item.recipientsCount} guardians</strong>,
+      render: (item) => <strong>{item.recipientsCount} parents</strong>,
     },
     {
-      header: 'Dispatched At',
+      header: 'Sent At',
       key: 'sentAt',
       render: (item) => <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{item.sentAt}</span>,
     },
@@ -702,7 +702,7 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
 
   const dispatchColumns = [
     {
-      header: 'Student Ward',
+      header: 'Student',
       key: 'student',
       render: (item) => (
         <div>
@@ -716,7 +716,7 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
       ),
     },
     {
-      header: 'Cohort Batch',
+      header: 'Class',
       key: 'batch',
       render: (item) => (
         <span style={{ fontSize: '12px', fontWeight: 500, color: 'var(--text-secondary)' }}>
@@ -725,7 +725,7 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
       ),
     },
     {
-      header: 'Session & Roll Call Status',
+      header: 'Attendance',
       key: 'status',
       render: (item) => (
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -735,11 +735,11 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
       ),
     },
     {
-      header: 'Linked Guardian',
+      header: 'Linked Parent',
       key: 'guardian',
       render: (item) => {
         const parent = item.linked_guardian || item.students?.parent_students?.[0]?.parents;
-        const guardianName = parent?.full_name || item.students?.guardian_name || 'Guardian Unassigned';
+        const guardianName = parent?.full_name || item.students?.guardian_name || 'Parent Unassigned';
         const guardianPhone = parent?.phone || item.students?.guardian_phone || 'No phone';
         return (
           <div>
@@ -820,7 +820,7 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
                 borderRadius: '4px',
                 border: '1px solid var(--status-absent-border)',
               }}
-              title={item.telegram_error || 'Dispatch error'}
+              title={item.telegram_error || 'Send error'}
             >
               <XCircle size={12} /> Failed
             </span>
@@ -843,7 +843,7 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
       },
     },
     {
-      header: 'Dispatched Timestamp',
+      header: 'Sent Timestamp',
       key: 'timestamp',
       render: (item) => (
         <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
@@ -899,7 +899,7 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
         <div>
           <h1 className="page-title">Notifications</h1>
           <p className="page-description">
-            Review parent alert delivery status, audit Telegram dispatch logs, and send broadcasts
+            Review parent alert delivery status, audit Telegram send logs, and send broadcasts
           </p>
         </div>
 
@@ -1042,7 +1042,7 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
           }}
         >
           <Bell size={16} color={activeTab === 'dispatchLogs' ? 'var(--navy-900)' : 'var(--text-muted)'} />
-          <span>Live Telegram Roll Call Dispatches</span>
+          <span>Live Telegram Attendance Dispatches</span>
           <span
             style={{
               fontSize: '10px',
@@ -1075,7 +1075,7 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
           }}
         >
           <Send size={16} color={activeTab === 'broadcast' ? 'var(--gold-dark)' : 'var(--text-muted)'} />
-          <span>Outbox Broadcast Notices</span>
+          <span>Sent Notices</span>
           <span
             style={{
               fontSize: '10px',
@@ -1187,7 +1187,7 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
             key="table-live-roll-call"
             columns={dispatchColumns}
             data={filteredDispatchLogs}
-            searchPlaceholder="Search by student, admission no, or guardian..."
+            searchPlaceholder="Search by student, admission no, or parent..."
           />
         </div>
       ) : activeTab === 'broadcast' ? (
@@ -1323,7 +1323,7 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
                         {st.full_name}
                       </div>
                       <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                        Cohort: <strong>{st.batch_name || st.batch_id || 'General'}</strong> &bull; Adm: <strong>{st.admission_no || '—'}</strong>
+                        Class: <strong>{st.batch_name || st.batch_id || 'General'}</strong> &bull; Adm: <strong>{st.admission_no || '—'}</strong>
                       </div>
                       <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
                         Phone / WhatsApp: <strong style={{ color: '#0f172a' }}>{phone}</strong>
@@ -1385,7 +1385,7 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
           }
         }}
         title="Compose Telegram & Parent Alert"
-        subtitle="Format announcement and dispatch directly via Telegram Bot API with real-time smartphone preview"
+        subtitle="Format announcement and send directly via Telegram Bot API with real-time smartphone preview"
         size="dossier"
         footer={
           <>
@@ -1399,7 +1399,7 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
               disabled={isDispatching}
               onClick={handleSend}
             >
-              {isDispatching ? 'Dispatching...' : 'Dispatch Broadcast'}
+              {isDispatching ? 'Dispatching...' : 'Send Notice'}
             </Button>
           </>
         }
@@ -1446,7 +1446,7 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
                 fontSize: '12px',
               }}
             >
-              <strong>Dispatch Issue:</strong> {dispatchFeedback.message}
+              <strong>Send Issue:</strong> {dispatchFeedback.message}
             </div>
           )}
 
@@ -1469,14 +1469,14 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
                     className={`btn btn-sm ${template === 'attendance' ? 'btn-primary' : 'btn-outline'}`}
                     onClick={() => handleTemplateChange('attendance')}
                   >
-                    Absentee Roll Call
+                    Absentee Attendance
                   </button>
                   <button
                     type="button"
                     className={`btn btn-sm ${template === 'reschedule' ? 'btn-primary' : 'btn-outline'}`}
                     onClick={() => handleTemplateChange('reschedule')}
                   >
-                    Batch Reschedule
+                    Class Reschedule
                   </button>
                   <button
                     type="button"
@@ -1504,10 +1504,10 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
                 <Select
-                  label="Gateway Channel"
+                  label="Send by"
                   value={channel}
                   onChange={(e) => setChannel(e.target.value)}
-                  options={['Telegram Bot', 'SMS Broadcast', 'WhatsApp Gateway']}
+                  options={['Telegram Bot', 'SMS', 'WhatsApp']}
                 />
                 <Select
                   label="Target Recipient Audience"
@@ -1515,8 +1515,8 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
                   onChange={(e) => setAudience(e.target.value)}
                   options={[
                     'All Registered Academy Students',
-                    'Absentee Guardians (Today)',
-                    'Active Batches & Guardians',
+                    'Absentee Parents (Today)',
+                    'Active Classes & Parents',
                     'Pending Fee Accounts',
                   ]}
                 />
@@ -1914,7 +1914,7 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
         <Modal
           isOpen={isDetailModalOpen}
           onClose={() => setIsDetailModalOpen(false)}
-          title="Broadcast Notice Detail & Live Preview"
+          title="Notice and preview"
           subtitle="Inspect attached media files, audit delivery metrics, and review the exact Telegram screen parents see."
           size="xl"
           footer={
@@ -1993,8 +1993,8 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
                   {selectedNotice.title}
                 </h4>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', fontSize: '11.5px', color: 'var(--text-muted)' }}>
-                  <span>Dispatched: <strong>{selectedNotice.sentAt}</strong></span>
-                  <span>Recipients: <strong>{selectedNotice.recipientsCount} guardians</strong></span>
+                  <span>Sent: <strong>{selectedNotice.sentAt}</strong></span>
+                  <span>Recipients: <strong>{selectedNotice.recipientsCount} parents</strong></span>
                   <span>Status: <strong style={{ color: selectedNotice.status?.includes('Delivered') ? 'var(--status-present)' : '#d97706' }}>{selectedNotice.status}</strong></span>
                 </div>
               </div>
@@ -2003,7 +2003,7 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
                   <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--navy-950)' }}>
-                    Dispatched Message Content:
+                    Sent Message Content:
                   </label>
                   <button
                     type="button"
@@ -2131,12 +2131,12 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
                   >
                     <div style={{ fontSize: '11px', color: '#94a3b8', marginBottom: '8px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}>
                       <ImageIcon size={14} color="#38bdf8" />
-                      <span>Photo: <strong>{selectedNotice.mediaName || 'Broadcast Image'}</strong></span>
+                      <span>Photo: <strong>{selectedNotice.mediaName || 'Notice image'}</strong></span>
                     </div>
                     {selectedNotice.mediaDataUrl ? (
                       <img
                         src={selectedNotice.mediaDataUrl}
-                        alt={selectedNotice.mediaName || 'Broadcast Attachment'}
+                        alt={selectedNotice.mediaName || 'Notice file'}
                         style={{
                           maxWidth: '100%',
                           maxHeight: '260px',
@@ -2162,7 +2162,7 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
                   >
                     <div style={{ fontSize: '11px', color: '#94a3b8', marginBottom: '8px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}>
                       <Video size={14} color="#a855f7" />
-                      <span>Video: <strong>{selectedNotice.mediaName || 'Broadcast Video'}</strong></span>
+                      <span>Video: <strong>{selectedNotice.mediaName || 'Notice video'}</strong></span>
                     </div>
                     {selectedNotice.mediaDataUrl ? (
                       <video
@@ -2586,21 +2586,21 @@ export default function NotificationsPage({ notifications = [], onBroadcast, onR
             const studentName = item.students?.full_name || 'Student';
             const rollNo = item.students?.roll_no != null ? item.students.roll_no : 'N/A';
             const admissionNo = item.students?.admission_no || 'N/A';
-            const batchName = item.batches?.name || item.batches?.code || 'Cohort';
+            const batchName = item.batches?.name || item.batches?.code || 'Class';
             const date = item.date || todayLocal();
             const academyName = academySettings.academy_name || 'SMS Academy';
             const parent = item.linked_guardian || item.students?.parent_students?.[0]?.parents;
-            const guardianName = parent?.full_name || item.students?.guardian_name || 'Guardian';
+            const guardianName = parent?.full_name || item.students?.guardian_name || 'Parent';
             const guardianPhone = parent?.phone || item.students?.guardian_phone || '';
             const chatId = parent?.telegram_chat_id || null;
 
             let formattedText = '';
             if (item.status === 'Present') {
-              formattedText = `📚 *Daily Attendance Notification — Present*\n\nDear Guardian,\nYour ward *${studentName}* (Roll No: *${rollNo}*) of batch *${batchName}* was marked *PRESENT* on *${date}* at ${item.time_in || '09:00'}.\n\n_${academyName}_`;
+              formattedText = `📚 *Daily Attendance Notification — Present*\n\nDear Parent,\nYour child *${studentName}* (Roll No: *${rollNo}*) of class *${batchName}* was marked *PRESENT* on *${date}* at ${item.time_in || '09:00'}.\n\n_${academyName}_`;
             } else if (item.status === 'Late') {
-              formattedText = `⏰ *Daily Attendance Alert — Late Arrival*\n\nDear Guardian,\nYour ward *${studentName}* (Roll No: *${rollNo}*) of batch *${batchName}* arrived *LATE* on *${date}* at ${item.time_in || '09:30'}.\n\n_${academyName}_`;
+              formattedText = `⏰ *Daily Attendance Alert — Late Arrival*\n\nDear Parent,\nYour child *${studentName}* (Roll No: *${rollNo}*) of class *${batchName}* arrived *LATE* on *${date}* at ${item.time_in || '09:30'}.\n\n_${academyName}_`;
             } else {
-              formattedText = `⚠️ *Daily Attendance Alert — Absent*\n\nDear Guardian,\nYour ward *${studentName}* (Roll No: *${rollNo}*) of batch *${batchName}* was marked *ABSENT* on *${date}*.\nIf this was unexpected, please contact the academy office immediately.\n\n_${academyName}_`;
+              formattedText = `⚠️ *Daily Attendance Alert — Absent*\n\nDear Parent,\nYour child *${studentName}* (Roll No: *${rollNo}*) of class *${batchName}* was marked *ABSENT* on *${date}*.\nIf this was unexpected, please contact the academy office immediately.\n\n_${academyName}_`;
             }
 
             const waShareUrl = guardianPhone

@@ -6,11 +6,13 @@ export function DocumentHeader({ branding, title, meta = [] }) {
   const line1 = [branding.branch_name, branding.address].filter(Boolean).join(' • ');
   const line2 = [branding.phone && `Phone: ${branding.phone}`, branding.email && `Email: ${branding.email}`].filter(Boolean).join(' • ');
   const cells = meta.filter(([, v]) => v !== undefined && v !== null && v !== '');
+  // The app's own name is never printed as if it were the school's name
+  const school = /^SMS\s*[—-]\s*Student Management System/i.test(String(branding.academy_name || '').trim()) ? '' : branding.academy_name;
   return (
     <div className="doc-header">
       <div className="doc-header-brand">
         {branding.logo_url ? <img src={branding.logo_url} alt="" className="doc-logo" /> : <GraduationCap size={30} />}
-        <span className="doc-school">{branding.academy_name}</span>
+        {school && <span className="doc-school">{school}</span>}
       </div>
       {line1 && <div className="doc-line1">{line1}</div>}
       {line2 && <div className="doc-line2">{line2}</div>}

@@ -137,7 +137,7 @@ export default function ParentPortalPreviewModal({
                 previewMode={true}
                 previewStudent={student}
                 previewStudents={studentList}
-                previewParent={parent || { full_name: `${student.full_name}'s Guardian`, phone: '9876543210' }}
+                previewParent={parent || { full_name: `${student.full_name}'s Parent`, phone: '9876543210' }}
                 onClosePreview={onClose}
               />
             </div>

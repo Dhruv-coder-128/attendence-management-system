@@ -39,7 +39,6 @@ import Input from '../components/common/Input';
 import Select from '../components/common/Select';
 import BulkImportModal from '../components/importer/BulkImportModal';
 import Pagination from '../components/common/Pagination';
-import ParentPortalPreviewModal from '../components/parent/ParentPortalPreviewModal';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { openExternalLink, copyToClipboard } from '../lib/externalOpener';
 import {
@@ -85,7 +84,6 @@ export default function ParentsPage({ onRefreshCounts }) {
   const [bulkInviteChannel, setBulkInviteChannel] = useState('telegram'); // 'telegram', 'whatsapp'
   const [isDispatchingInvites, setIsDispatchingInvites] = useState(false);
   const [bulkInviteResults, setBulkInviteResults] = useState(null);
-  const [previewModalData, setPreviewModalData] = useState(null);
 
   // Telegram Deep Link Modal State (Individual)
   const [telegramModalParent, setTelegramModalParent] = useState(null);
@@ -262,7 +260,7 @@ export default function ParentsPage({ onRefreshCounts }) {
     try {
       const res = await syncTelegramBotUpdates();
       if (res.success && res.count > 0) {
-        showToast(`🎉 Linked! ${res.count} guardian(s) verified via Telegram: ${res.linkedParents.join(', ')}`);
+        showToast(`🎉 Linked! ${res.count} parent(s) verified via Telegram: ${res.linkedParents.join(', ')}`);
         await fetchData(false);
       } else if (!isSilent) {
         if (!res.success && res.error) {
@@ -359,7 +357,7 @@ export default function ParentsPage({ onRefreshCounts }) {
     setModalError('');
 
     if (!formData.full_name.trim()) {
-      setModalError('Parent/Guardian full name is required.');
+      setModalError('Parent full name is required.');
       return;
     }
     if (!formData.phone.trim()) {
@@ -367,7 +365,7 @@ export default function ParentsPage({ onRefreshCounts }) {
       return;
     }
     if (!parentToEdit && !formData.student_id) {
-      setModalError('Please select a student ward to link with this guardian.');
+      setModalError('Please select a student to link with this parent.');
       return;
     }
 
@@ -408,7 +406,7 @@ export default function ParentsPage({ onRefreshCounts }) {
           }
         }
 
-        showToast(`Guardian details for ${parentPayload.full_name} updated!`);
+        showToast(`Parent details for ${parentPayload.full_name} updated!`);
         setParentToEdit(null);
       } else {
         // INSERT parent
@@ -445,7 +443,7 @@ export default function ParentsPage({ onRefreshCounts }) {
           }
         }
 
-        showToast(`Guardian ${parentPayload.full_name} registered successfully!`);
+        showToast(`Parent ${parentPayload.full_name} registered successfully!`);
         setIsAddModalOpen(false);
       }
 
@@ -453,7 +451,7 @@ export default function ParentsPage({ onRefreshCounts }) {
       if (onRefreshCounts) onRefreshCounts();
     } catch (err) {
       console.error('Save parent error:', err);
-      setModalError(err.message || 'Failed to save guardian record.');
+      setModalError(err.message || 'Failed to save parent record.');
     } finally {
       setIsSubmitting(false);
     }
@@ -472,7 +470,7 @@ export default function ParentsPage({ onRefreshCounts }) {
 
       if (delErr) throw delErr;
 
-      showToast(`Guardian ${parentToDelete.full_name} deleted.`);
+      showToast(`Parent ${parentToDelete.full_name} deleted.`);
       setParentToDelete(null);
       await fetchData();
       if (onRefreshCounts) onRefreshCounts();
@@ -566,7 +564,7 @@ export default function ParentsPage({ onRefreshCounts }) {
       const res = await linkParentTelegramAccount(telegramModalParent.id, telegramChatIdInput.trim());
       if (res.success) {
         setTelegramLinkMessage({ success: `Telegram Chat ID ${res.chatId} successfully linked & verified!` });
-        showToast(`Guardian ${telegramModalParent.full_name} Telegram verified!`);
+        showToast(`Parent ${telegramModalParent.full_name} Telegram verified!`);
         await fetchData();
       } else {
         setTelegramLinkMessage({ error: res.error || 'Failed to update chat ID.' });
@@ -653,7 +651,7 @@ export default function ParentsPage({ onRefreshCounts }) {
     }
 
     if (targetList.length === 0) {
-      alert('No eligible guardians found for the selected scope.');
+      alert('No eligible parents found for the selected scope.');
       return;
     }
 
@@ -716,7 +714,7 @@ export default function ParentsPage({ onRefreshCounts }) {
   const handleStartAutoSendWa = async (items) => {
     const readyItems = (items || bulkInviteResults?.items || []).filter((i) => i.success && i.phone);
     if (readyItems.length === 0) {
-      alert('No valid guardian phone numbers found to dispatch.');
+      alert('No valid parent phone numbers found to send.');
       return;
     }
 
@@ -763,7 +761,7 @@ export default function ParentsPage({ onRefreshCounts }) {
     }
 
     if (!autoSendRef.current.cancel && !autoSendRef.current.pause) {
-      showToast(`🎉 1-Click WhatsApp delivery complete! Dispatched ${readyItems.length} invitations.`);
+      showToast(`🎉 1-Click WhatsApp delivery complete! Sent ${readyItems.length} invitations.`);
       setAutoSendCurrentIdx(readyItems.length);
     }
     setIsAutoSendingWa(false);
@@ -816,7 +814,7 @@ export default function ParentsPage({ onRefreshCounts }) {
       })
       .join('\n\n');
     copyToClipboard(textBlocks);
-    showToast(`Copied details for ${readyItems.length} guardians to clipboard!`);
+    showToast(`Copied details for ${readyItems.length} parents to clipboard!`);
   };
 
   return (
@@ -826,7 +824,7 @@ export default function ParentsPage({ onRefreshCounts }) {
         <div>
           <h1 className="page-title">Parents</h1>
           <p className="page-description">
-            Manage guardian contacts, link Telegram notifications, and configure alert preferences
+            Manage parent contacts, link Telegram notifications, and configure alert preferences
           </p>
         </div>
 
@@ -879,7 +877,7 @@ export default function ParentsPage({ onRefreshCounts }) {
             icon={Plus}
             onClick={handleOpenAdd}
           >
-            Register Guardian
+            Register Parent
           </Button>
         </div>
       </div>
@@ -903,7 +901,7 @@ export default function ParentsPage({ onRefreshCounts }) {
           }}
         >
           <div style={{ fontSize: '11px', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 600 }}>
-            Total Guardians
+            Total Parents
           </div>
           <div style={{ fontSize: '20px', fontWeight: 700, color: 'var(--navy-950)', marginTop: '2px' }}>
             {parents.length}
@@ -1061,9 +1059,9 @@ export default function ParentsPage({ onRefreshCounts }) {
           <table className="erp-table">
             <thead>
               <tr>
-                <th>Parent / Guardian</th>
+                <th>Parent</th>
                 <th>Relationship</th>
-                <th>Linked Student Wards</th>
+                <th>Linked Students</th>
                 <th>Contact Phone</th>
                 <th>Channel</th>
                 <th>Telegram Status</th>
@@ -1075,7 +1073,7 @@ export default function ParentsPage({ onRefreshCounts }) {
                 <tr>
                   <td colSpan={7} style={{ textAlign: 'center', padding: '36px', color: 'var(--text-muted)' }}>
                     <RefreshCw size={22} className="animate-spin" style={{ marginBottom: '8px' }} />
-                    <div>Loading guardians...</div>
+                    <div>Loading parents...</div>
                   </td>
                 </tr>
               ) : filteredParents.length === 0 ? (
@@ -1084,17 +1082,17 @@ export default function ParentsPage({ onRefreshCounts }) {
                     <Users size={32} color="var(--gold-dark)" style={{ marginBottom: '10px' }} />
                     <div style={{ fontSize: '15px', fontWeight: 600, color: 'var(--navy-950)' }}>
                       {parents.length === 0
-                        ? 'No guardians added yet'
-                        : 'No matching guardians found'}
+                        ? 'No parents added yet'
+                        : 'No matching parents found'}
                     </div>
                     <div style={{ fontSize: '12px', marginTop: '4px', maxWidth: '420px', margin: '4px auto 16px' }}>
                       {parents.length === 0
-                        ? 'Your guardian list is empty. Click below to register guardian details and link student wards.'
+                        ? 'Your parent list is empty. Click below to register parent details and link students.'
                         : 'Try adjusting your search query or clearing the channel filter.'}
                     </div>
                     {parents.length === 0 && (
                       <Button variant="primary" size="sm" icon={Plus} onClick={handleOpenAdd}>
-                        Register First Guardian
+                        Register First Parent
                       </Button>
                     )}
                   </td>
@@ -1361,27 +1359,9 @@ export default function ParentsPage({ onRefreshCounts }) {
                           <Button
                             variant="outline"
                             size="sm"
-                            icon={Smartphone}
-                            onClick={() => {
-                              const linkedStudents = (parent.parent_students || []).map((ps) => ps.students).filter(Boolean);
-                              const primaryStudent = linkedStudents[0] || students[0] || null;
-                              setPreviewModalData({
-                                parent,
-                                student: primaryStudent,
-                                allStudents: linkedStudents,
-                              });
-                            }}
-                            title="Preview Parent Portal on Mobile"
-                            style={{ borderColor: '#0284c7', color: '#0369a1', backgroundColor: '#f0f9ff' }}
-                          >
-                            Portal
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
                             icon={Edit}
                             onClick={() => handleOpenEdit(parent)}
-                            title="Edit Guardian"
+                            title="Edit Parent"
                           >
                             Edit
                           </Button>
@@ -1390,7 +1370,7 @@ export default function ParentsPage({ onRefreshCounts }) {
                             size="sm"
                             icon={Trash2}
                             onClick={() => setParentToDelete(parent)}
-                            title="Delete Guardian"
+                            title="Delete Parent"
                           >
                             Delete
                           </Button>
@@ -1420,7 +1400,7 @@ export default function ParentsPage({ onRefreshCounts }) {
           setIsAddModalOpen(false);
           setParentToEdit(null);
         }}
-        title={parentToEdit ? 'Edit Guardian Details' : 'Register New Parent / Guardian'}
+        title={parentToEdit ? 'Edit Parent Details' : 'Register New Parent'}
         subtitle="Contact details and linked students"
         size="lg"
         footer={
@@ -1469,7 +1449,7 @@ export default function ParentsPage({ onRefreshCounts }) {
           )}
 
           <Input
-            label="Guardian Full Name"
+            label="Parent Full Name"
             value={formData.full_name}
             onChange={(e) => setFormData({ ...formData, full_name: e.target.value })}
             placeholder="e.g. Karthikeyan Natarajan"
@@ -1532,7 +1512,7 @@ export default function ParentsPage({ onRefreshCounts }) {
               value={formData.alert_preference}
               onChange={(e) => setFormData({ ...formData, alert_preference: e.target.value })}
               options={[
-                { value: 'all', label: 'All Alerts (Roll Call + Fees)' },
+                { value: 'all', label: 'All Alerts (Attendance + Fees)' },
                 { value: 'emergency_only', label: 'Emergency Only (Absences/Overdue)' },
                 { value: 'none', label: 'Muted / No Alerts' },
               ]}
@@ -1541,14 +1521,14 @@ export default function ParentsPage({ onRefreshCounts }) {
 
           {!parentToEdit && (
             <Select
-              label="Linked Student Ward *"
+              label="Linked Student *"
               value={formData.student_id}
               onChange={(e) => setFormData({ ...formData, student_id: e.target.value })}
               options={students.map((s) => ({
                 value: s.id,
                 label: `${s.full_name} (${s.admission_no})`,
               }))}
-              placeholder="Select student ward (Required)..."
+              placeholder="Select student (Required)..."
               required
             />
           )}
@@ -1559,7 +1539,7 @@ export default function ParentsPage({ onRefreshCounts }) {
       <Modal
         isOpen={Boolean(parentToDelete)}
         onClose={() => setParentToDelete(null)}
-        title="Confirm Guardian Deletion"
+        title="Confirm Parent Deletion"
         subtitle="This cannot be undone"
         size="sm"
         footer={
@@ -1578,7 +1558,7 @@ export default function ParentsPage({ onRefreshCounts }) {
               onClick={handleConfirmDelete}
               disabled={isSubmitting}
             >
-              {isSubmitting ? 'Deleting...' : 'Delete Guardian'}
+              {isSubmitting ? 'Deleting...' : 'Delete Parent'}
             </Button>
           </>
         }
@@ -1586,7 +1566,7 @@ export default function ParentsPage({ onRefreshCounts }) {
         {parentToDelete && (
           <div>
             <div style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
-              Are you sure you want to delete guardian <strong>{parentToDelete.full_name}</strong> ({parentToDelete.phone})?
+              Are you sure you want to delete parent <strong>{parentToDelete.full_name}</strong> ({parentToDelete.phone})?
             </div>
           </div>
         )}
@@ -1642,13 +1622,13 @@ export default function ParentsPage({ onRefreshCounts }) {
                   }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                    <span style={{ color: 'var(--text-muted)' }}>Guardian:</span>
+                    <span style={{ color: 'var(--text-muted)' }}>Parent:</span>
                     <strong>{telegramModalParent.full_name} ({telegramModalParent.phone})</strong>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                    <span style={{ color: 'var(--text-muted)' }}>Student Ward(s):</span>
+                    <span style={{ color: 'var(--text-muted)' }}>Student(s):</span>
                     <strong style={{ color: 'var(--navy-900)' }}>
-                      {wardNames || 'No wards linked'}
+                      {wardNames || 'No children linked'}
                     </strong>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
@@ -1758,7 +1738,7 @@ export default function ParentsPage({ onRefreshCounts }) {
                           borderRadius: '4px',
                           padding: '5px 10px',
                         }}
-                        title="Open WhatsApp chat with guardian to send invitation link"
+                        title="Open WhatsApp chat with parent to send invitation link"
                       >
                         <MessageCircle size={13} /> Send on WhatsApp
                       </a>
@@ -1916,7 +1896,7 @@ export default function ParentsPage({ onRefreshCounts }) {
           <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
             <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
               {bulkInviteResults ? (
-                <span>Processed {bulkInviteResults.total} guardians</span>
+                <span>Processed {bulkInviteResults.total} parents</span>
               ) : (
                 <span>Tokens are time-limited to 7 days for strict security</span>
               )}
@@ -2126,7 +2106,7 @@ export default function ParentsPage({ onRefreshCounts }) {
                               ? `🚀 Auto-sending to parent ${Math.min(autoSendCurrentIdx + 1, totalReady)} of ${totalReady}: ${currentItem?.parentName} (${currentItem?.phone})`
                               : autoSendPaused
                               ? `⏸️ Paused at parent ${autoSendCurrentIdx + 1} of ${totalReady}`
-                              : `✅ Finished! Dispatched to ${sentCount} parents.`}
+                              : `✅ Finished! Sent to ${sentCount} parents.`}
                           </span>
                           <span style={{ fontWeight: 700, color: '#166534' }}>{progressPercent}%</span>
                         </div>
@@ -2205,7 +2185,7 @@ export default function ParentsPage({ onRefreshCounts }) {
                               gap: '6px',
                             }}
                           >
-                            <Square size={14} /> Stop Dispatch
+                            <Square size={14} /> Stop Send
                           </button>
                         </>
                       )}
@@ -2252,7 +2232,7 @@ export default function ParentsPage({ onRefreshCounts }) {
                           alignItems: 'center',
                           gap: '6px',
                         }}
-                        title="Copy all phone numbers comma-separated for WhatsApp Broadcast"
+                        title="Copy all phone numbers (for a WhatsApp group message)"
                       >
                         <Copy size={13} /> Copy WhatsApp Broadcast List
                       </button>
@@ -2268,7 +2248,7 @@ export default function ParentsPage({ onRefreshCounts }) {
                           alignItems: 'center',
                           gap: '6px',
                         }}
-                        title="Copy all guardian details and invitation links"
+                        title="Copy all parent details and invitation links"
                       >
                         <Copy size={13} /> Copy All Messages
                       </button>
@@ -2309,7 +2289,7 @@ export default function ParentsPage({ onRefreshCounts }) {
                       setSentWaParentIds(new Set());
                     }}
                   >
-                    Generate New Batch
+                    Generate New Class
                   </Button>
                 </div>
               </div>
@@ -2326,7 +2306,7 @@ export default function ParentsPage({ onRefreshCounts }) {
                 <table className="erp-table" style={{ fontSize: '12px' }}>
                   <thead>
                     <tr>
-                      <th>Guardian</th>
+                      <th>Parent</th>
                       <th>Phone</th>
                       <th>Status</th>
                       <th style={{ textAlign: 'right' }}>Actions</th>
@@ -2435,16 +2415,6 @@ export default function ParentsPage({ onRefreshCounts }) {
         }}
       />
 
-      {/* Parent Portal Mobile Preview Modal */}
-      {previewModalData && (
-        <ParentPortalPreviewModal
-          isOpen={Boolean(previewModalData)}
-          onClose={() => setPreviewModalData(null)}
-          parent={previewModalData.parent}
-          student={previewModalData.student}
-          allStudents={previewModalData.allStudents}
-        />
-      )}
     </div>
   );
 }

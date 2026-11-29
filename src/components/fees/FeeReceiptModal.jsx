@@ -23,7 +23,7 @@ export default function FeeReceiptModal({
 
   if (!isOpen || !student) return null;
 
-  const handlePrint = () => printDocument('printable-fee-receipt');
+  const handlePrint = () => printDocument('printable-fee-receipt', { fileName: `Fee Receipt ${student.full_name || ''} ${new Date().toISOString().slice(0, 10)}` });
 
   const todayStr = new Date().toLocaleDateString('en-IN', {
     day: 'numeric',
@@ -170,7 +170,7 @@ export default function FeeReceiptModal({
 
               <div>
                 <div style={{ color: '#64748b', fontSize: '11px', textTransform: 'uppercase', fontWeight: 600 }}>
-                  Batch / Cohort
+                  Class
                 </div>
                 <div style={{ fontWeight: 600, color: '#334155' }}>
                   {student.batches?.name || student.batch_name || '—'}

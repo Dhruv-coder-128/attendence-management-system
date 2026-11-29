@@ -1,3 +1,4 @@
+import { useCan } from '../lib/permissions';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   Users,
@@ -40,6 +41,7 @@ import { todayLocal } from '../lib/dateUtils';
  * Followed by Today's Attendance table and a compact Batch Summary table.
  */
 export default function DashboardPage({ onNavigate, onAlertParent }) {
+  const can = useCan();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [isSqlModalOpen, setIsSqlModalOpen] = useState(false);
@@ -429,7 +431,7 @@ export default function DashboardPage({ onNavigate, onAlertParent }) {
         />
 
         <StatsCard
-          title="Pending Roll Call"
+          title="Pending Attendance"
           value={loading ? '...' : String(stats.pendingToday)}
           subtext="Attendance not marked yet"
           icon={Clock}
@@ -437,9 +439,9 @@ export default function DashboardPage({ onNavigate, onAlertParent }) {
         />
 
         <StatsCard
-          title="Active Batches"
+          title="Active Classes"
           value={loading ? '...' : String(stats.activeBatches)}
-          subtext="Configured cohorts"
+          subtext="Configured classes"
           icon={BookOpen}
           variant="gold"
         />
@@ -458,7 +460,7 @@ export default function DashboardPage({ onNavigate, onAlertParent }) {
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px', fontSize: '12px', fontWeight: 700 }}>
-            <span style={{ color: 'var(--navy-900)' }}>Today's Roll Call Completion</span>
+            <span style={{ color: 'var(--navy-900)' }}>Today's Attendance Completion</span>
             <span style={{ color: 'var(--text-muted)' }}>
               {stats.presentToday + stats.lateToday + stats.absentToday} / {stats.totalStudents} Marked ({Math.round(((stats.presentToday + stats.lateToday + stats.absentToday) / (stats.totalStudents || 1)) * 100)}%)
             </span>
@@ -545,6 +547,7 @@ export default function DashboardPage({ onNavigate, onAlertParent }) {
           Quick Shortcuts
         </span>
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          {can('mark_attendance') && (
           <Button
             variant="outline"
             size="sm"
@@ -553,14 +556,18 @@ export default function DashboardPage({ onNavigate, onAlertParent }) {
           >
             Mark Attendance
           </Button>
+          )}
+          {can('view_students') && (
           <Button
             variant="outline"
             size="sm"
             icon={Users}
             onClick={() => onNavigate('students')}
           >
-            Student Directory
+            Students
           </Button>
+          )}
+          {can('manage_fees') && (
           <Button
             variant="outline"
             size="sm"
@@ -569,6 +576,8 @@ export default function DashboardPage({ onNavigate, onAlertParent }) {
           >
             Record Fee Payment
           </Button>
+          )}
+          {can('manage_exams') && (
           <Button
             variant="outline"
             size="sm"
@@ -577,6 +586,7 @@ export default function DashboardPage({ onNavigate, onAlertParent }) {
           >
             Enter Exam Marks
           </Button>
+          )}
         </div>
       </div>
 
@@ -749,7 +759,7 @@ export default function DashboardPage({ onNavigate, onAlertParent }) {
                   </h3>
                 </div>
                 <p style={{ fontSize: '12px', color: 'var(--text-secondary)', lineHeight: 1.5, margin: '0 0 16px 0' }}>
-                  Create cohorts, set class schedules, and enroll students one-by-one through the administrative registry.
+                  Create classes, set class schedules, and enroll students one-by-one through the administrative registry.
                 </p>
               </div>
               <div style={{ display: 'flex', gap: '8px' }}>
@@ -759,7 +769,7 @@ export default function DashboardPage({ onNavigate, onAlertParent }) {
                   onClick={() => onNavigate('batches')}
                   style={{ flex: 1, fontSize: '11.5px' }}
                 >
-                  + Add Batch
+                  + Add Class
                 </Button>
                 <Button
                   variant="primary"
@@ -823,7 +833,7 @@ export default function DashboardPage({ onNavigate, onAlertParent }) {
               <thead>
                 <tr>
                   <th>Student</th>
-                  <th>Batch</th>
+                  <th>Class</th>
                   <th>Status</th>
                   <th>Time In</th>
                   <th style={{ textAlign: 'right' }}>Alert</th>
@@ -855,14 +865,14 @@ export default function DashboardPage({ onNavigate, onAlertParent }) {
                         No attendance marked today yet
                       </div>
                       <div style={{ fontSize: '12px', marginBottom: '12px' }}>
-                        Open the attendance register to launch today's roll call.
+                        Open the attendance register to launch today's attendance.
                       </div>
                       <Button
                         variant="primary"
                         size="sm"
                         onClick={() => onNavigate('attendance')}
                       >
-                        Start Roll Call
+                        Start Attendance
                       </Button>
                     </td>
                   </tr>
@@ -883,7 +893,7 @@ export default function DashboardPage({ onNavigate, onAlertParent }) {
 
                         <td>
                           <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
-                            {rec.batches?.name || rec.batch_name || rec.batches?.code || rec.batch_code || 'Cohort'}
+                            {rec.batches?.name || rec.batch_name || rec.batches?.code || rec.batch_code || 'Class'}
                           </span>
                         </td>
 
@@ -945,10 +955,10 @@ export default function DashboardPage({ onNavigate, onAlertParent }) {
                   color: 'var(--navy-950)',
                 }}
               >
-                Batch Summary
+                Class Summary
               </h2>
               <p style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                Active cohorts and enrolled strength ({batchesSummary.length} batches)
+                Classes and number of students ({batchesSummary.length} classes)
               </p>
             </div>
 
@@ -957,7 +967,7 @@ export default function DashboardPage({ onNavigate, onAlertParent }) {
               size="sm"
               onClick={() => onNavigate('batches')}
             >
-              All Batches <ArrowRight size={13} />
+              All Classes <ArrowRight size={13} />
             </Button>
           </div>
 
@@ -965,7 +975,7 @@ export default function DashboardPage({ onNavigate, onAlertParent }) {
             <table className="erp-table">
               <thead>
                 <tr>
-                  <th>Batch</th>
+                  <th>Class</th>
                   <th>Course</th>
                   <th>Schedule</th>
                   <th style={{ textAlign: 'right' }}>Strength</th>
@@ -975,13 +985,13 @@ export default function DashboardPage({ onNavigate, onAlertParent }) {
                 {loading ? (
                   <tr>
                     <td colSpan={4} style={{ textAlign: 'center', padding: '24px', color: 'var(--text-muted)' }}>
-                      Loading batches...
+                      Loading classes...
                     </td>
                   </tr>
                 ) : batchesSummary.length === 0 ? (
                   <tr>
                     <td colSpan={4} style={{ textAlign: 'center', padding: '36px 16px', color: 'var(--text-muted)' }}>
-                      No batches created yet.
+                      No classes created yet.
                     </td>
                   </tr>
                 ) : (

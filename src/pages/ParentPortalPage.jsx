@@ -54,7 +54,7 @@ export default function ParentPortalPage({
   const [session, setSession] = useState(() => {
     if (previewMode && previewStudent) {
       return {
-        parent: previewParent || { full_name: 'Parent / Guardian', phone: '9876543210' },
+        parent: previewParent || { full_name: 'Parent', phone: '9876543210' },
         students: previewStudents.length > 0 ? previewStudents : [previewStudent],
         selectedStudentId: previewStudent.id,
       };

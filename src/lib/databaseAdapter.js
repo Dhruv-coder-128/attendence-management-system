@@ -490,6 +490,20 @@ async function executeLocalQuery(state) {
     // 3. Handle DELETE
     if (state.operation === 'delete') {
       const idsToDelete = filtered.map((r) => r.id);
+      const gone = new Set(idsToDelete);
+      // The same rules a server database enforces: a class with students stays; a student takes their records along
+      if (state.tableName === 'batches') {
+        const inUse = (await getAllFromStore('students')).filter((s) => gone.has(s.batch_id)).length;
+        if (inUse) return { data: null, error: { message: `${inUse} student(s) are still in this class. Move or delete them first.` }, count: 0 };
+      }
+      const links = { students: ['student_id', ['attendance', 'parent_students', 'student_fees', 'exam_marks', 'parent_invitations']], parents: ['parent_id', ['parent_students', 'parent_invitations']], exams: ['exam_id', ['exam_marks']] }[state.tableName];
+      if (links && gone.size) {
+        const [key, tables] = links;
+        for (const table of tables) {
+          const orphans = (await getAllFromStore(table)).filter((r) => gone.has(r[key])).map((r) => r.id);
+          if (orphans.length) await deleteRecordsFromStore(table, orphans);
+        }
+      }
       await deleteRecordsFromStore(state.tableName, idsToDelete);
       return { data: filtered, error: null, count: idsToDelete.length };
     }
