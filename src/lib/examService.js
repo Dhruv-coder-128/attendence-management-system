@@ -1,4 +1,5 @@
 import { supabase, isSupabaseConfigured } from './supabase.js';
+import { gradeFor, getReportCardSettings } from './reportCard.js';
 
 /**
  * Standard Academic Grading Scale
@@ -8,12 +9,8 @@ export function computeGrade(percentage) {
     return { grade: '—', label: 'Not Graded', badge: 'Pending' };
   }
   const pct = Number(percentage);
-  if (pct >= 90) return { grade: 'A+', label: 'Outstanding (90%+)', badge: 'Present' };
-  if (pct >= 80) return { grade: 'A', label: 'Excellent (80-89%)', badge: 'Present' };
-  if (pct >= 70) return { grade: 'B', label: 'Very Good (70-79%)', badge: 'Present' };
-  if (pct >= 60) return { grade: 'C', label: 'Good (60-69%)', badge: 'Late' };
-  if (pct >= 40) return { grade: 'D', label: 'Pass (40-59%)', badge: 'Late' };
-  return { grade: 'F', label: 'Needs Improvement (<40%)', badge: 'Absent' };
+  const row = gradeFor(pct, getReportCardSettings().scale); // the school's own scale
+  return { grade: row.grade, label: row.label || row.grade, badge: pct >= 70 ? 'Present' : pct >= 40 ? 'Late' : 'Absent' };
 }
 
 /**

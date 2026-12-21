@@ -39,7 +39,12 @@ import {
   flushOfflineQueue,
   pairDeviceWithHub,
   hubFetch,
+  getCachedBatches,
+  getCachedStudents,
+  getOfflineCopyTime,
+  downloadRosters,
 } from '../lib/localWifiHubService';
+import { savedMarks } from '../lib/savedMarks';
 import { useAcademySettings } from '../lib/academySettings';
 import { groupBatchesByStandard } from '../lib/classHierarchyHelper';
 import BirthdayWishModal from '../components/students/BirthdayWishModal';
@@ -288,7 +293,7 @@ export default function TeacherAttendancePage() {
   const [cameraError, setCameraError] = useState('');
 
   // Data
-  const [batches, setBatches] = useState([]);
+  const [batches, setBatches] = useState(getCachedBatches); // the saved classes show at once, no waiting for the PC
   const [selectedBatchId, setSelectedBatchId] = useState('');
   const [selectedDate, setSelectedDate] = useState(() => todayLocal());
   // While the teacher has not picked another day, the app follows the calendar (an app left open overnight must not mark yesterday)
@@ -535,7 +540,8 @@ export default function TeacherAttendancePage() {
     let res = await checkHubConnection(targetUrl);
 
     // If not reachable and auto-scan allowed, automatically probe the local Wi-Fi subnet
-    if (!res?.ok && tryAutoScan) {
+    // With classes already saved on the phone there is nothing to wait for: the keeper looks for the PC quietly
+    if (!res?.ok && tryAutoScan && getCachedBatches().length === 0) {
       setIsAutoDiscovering(true);
       const disc = await autoDiscoverSchoolPC();
       setIsAutoDiscovering(false);
@@ -611,6 +617,7 @@ export default function TeacherAttendancePage() {
     // ping of the known address keeps going every 5 s and wins as soon as the PC answers there.
     const search = async () => {
       if (scanning || Date.now() - lastScan < scanGap) return;
+      if (viewModeRef.current === 'rollcall') return; // searching the network makes tapping slow
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return; // no Wi-Fi at all: nothing to search
       scanning = true;
       lastScan = Date.now();
@@ -629,7 +636,7 @@ export default function TeacherAttendancePage() {
             return;
           }
         }
-        scanGap = Math.min(scanGap * 1.5, 120000);
+        scanGap = Math.min(scanGap * 2, 300000);
         if (Date.now() - lastBack > 3000) {
           setConnectionStatus((c) => (c.ok ? c : { ...c, ok: false, state: 'pc_unreachable', url: live.current.hubUrl, error: null }));
         }
@@ -729,6 +736,21 @@ export default function TeacherAttendancePage() {
     }
   };
 
+  const [copyTime, setCopyTime] = useState(getOfflineCopyTime);
+  const classList = useRef(batches);
+  classList.current = batches;
+  const classIds = batches.map((b) => `${b.id || b.code}:${b.student_count}`).join(',');
+  useEffect(() => {
+    if (!connectionStatus.ok || !isPaired || !classIds) return undefined;
+    const save = () => {
+      if (viewModeRef.current === 'rollcall' || document.hidden) return;
+      downloadRosters(classList.current, hubUrlRef.current).then((ok) => { if (ok) setCopyTime(getOfflineCopyTime()); });
+    };
+    save();
+    const id = setInterval(save, 5 * 60000); // picks up new admissions and name changes
+    return () => clearInterval(id);
+  }, [connectionStatus.ok, isPaired, classIds]);
+
   // Continuous background refresh of cohorts while connected so PC changes show on Phone
   useEffect(() => {
     if (!connectionStatus.ok || viewMode !== 'batches') return;
@@ -763,15 +785,21 @@ export default function TeacherAttendancePage() {
     // Start clean so the previous class never shows under this class's name while the new one loads
     dirtyIdsRef.current = new Set();
     attendanceMapRef.current = {};
-    setStudents([]);
-    setAttendanceMap({});
+    const cached = getCachedStudents(batchId);
+    const known = savedMarks(cached, batchId, selectedDate, getStoredDayRecords(selectedDate), getOfflineQueue());
+    attendanceMapRef.current = known;
+    setStudents(cached);
+    setAttendanceMap(known);
     setLoadError('');
     setViewMode('rollcall');
-    setIsLoading(true);
+    setIsLoading(cached.length === 0);
 
     try {
       window.history.pushState({ view: 'rollcall' }, '');
     } catch {}
+
+    // Not on the school Wi-Fi: the saved copy is the class. No network waiting.
+    if (!connectionStatus.ok && cached.length > 0) return;
 
     const detail = await fetchStudentsFromHubDetailed(batchId, hubUrl);
     if (seq !== openSeqRef.current) return; // another class was opened meanwhile
@@ -783,7 +811,7 @@ export default function TeacherAttendancePage() {
     // Fetch existing attendance previously marked today on PC or phone
     const existingRecords = await fetchExistingAttendanceFromHub(batchId, selectedDate, hubUrl);
     if (seq !== openSeqRef.current) return;
-    const initialMap = {};
+    const initialMap = savedMarks(studentList, batchId, selectedDate, getStoredDayRecords(selectedDate), getOfflineQueue());
     if (Array.isArray(existingRecords) && existingRecords.length > 0) {
       existingRecords.forEach((r) => {
         const targetAdm = String(r.admission_no || r.student_id || '').trim().toUpperCase();
@@ -816,9 +844,15 @@ export default function TeacherAttendancePage() {
     pickDate(newDate);
     if (!selectedBatchId) return;
 
+    const known = savedMarks(students, selectedBatchId, newDate, getStoredDayRecords(newDate), getOfflineQueue());
+    dirtyIdsRef.current = new Set();
+    attendanceMapRef.current = known;
+    setAttendanceMap(known);
+    if (!connectionStatus.ok) return;
+
     setIsLoading(true);
     const existingRecords = await fetchExistingAttendanceFromHub(selectedBatchId, newDate, hubUrl);
-    const map = {};
+    const map = { ...known };
     if (Array.isArray(existingRecords) && existingRecords.length > 0) {
       existingRecords.forEach((r) => {
         const targetAdm = String(r.admission_no || r.student_id || '').trim().toUpperCase();
@@ -850,10 +884,11 @@ export default function TeacherAttendancePage() {
 
   const syncRollCallToHubDebounced = useCallback(() => {
     const activeUrl = hubUrl || getStoredHubUrl();
-    if (!activeUrl || !selectedBatchId) return;
+    if (!selectedBatchId) return;
     if (autoSyncTimerRef.current) clearTimeout(autoSyncTimerRef.current);
 
     autoSyncTimerRef.current = setTimeout(async () => {
+      if (!live.current.connectionStatus.ok) { queueMarksRef.current(); return; }
       const map = attendanceMapRef.current;
       const ids = [...dirtyIdsRef.current];
       // Only the students this teacher actually changed, never "Pending" (that would wipe PC marks).
@@ -890,6 +925,7 @@ export default function TeacherAttendancePage() {
     }, 300);
   }, [hubUrl, selectedBatchId, activeBatch, students, selectedDate]);
   live.current.syncDirty = syncRollCallToHubDebounced;
+  const queueMarksRef = useRef(() => {});
 
   // Marks the School PC has not confirmed yet go on the phone's waiting list, so they can never be lost
   // (back button, another class, another date, phone locked, app closed). They are sent as soon as the PC is reachable.
@@ -925,6 +961,7 @@ export default function TeacherAttendancePage() {
     });
     setOfflineQueue(getOfflineQueue());
   }, []);
+  queueMarksRef.current = queueDirtyMarks;
   const prevViewRef = useRef(viewMode);
   useEffect(() => {
     if (prevViewRef.current === 'rollcall' && viewMode !== 'rollcall') queueDirtyMarks();
@@ -1078,16 +1115,14 @@ export default function TeacherAttendancePage() {
       return;
     }
     if (autoSyncTimerRef.current) clearTimeout(autoSyncTimerRef.current);
-    const res = await submitAttendanceToHub(
-      activeBatch.id || selectedBatchId,
-      selectedDate,
-      marked,
-      hubUrl,
-      {
-        batch_code: activeBatch.code || selectedBatchId,
-        batch_name: activeBatch.name || '',
-      }
-    );
+    const about = { batch_code: activeBatch.code || selectedBatchId, batch_name: activeBatch.name || '' };
+    let res;
+    if (connectionStatus.ok) {
+      res = await submitAttendanceToHub(activeBatch.id || selectedBatchId, selectedDate, marked, hubUrl, about);
+    } else {
+      queueAttendanceOffline({ batch_id: activeBatch.id || selectedBatchId, ...about, date: selectedDate, records: marked });
+      res = { ok: false, queued: true, error: 'Saved on this phone. It goes to the School PC by itself on the school Wi-Fi.' };
+    }
     setIsSubmitting(false);
 
     // Show the saved marks on the class screens straight away (the PC's copy replaces this on the next refresh)
@@ -1247,10 +1282,11 @@ export default function TeacherAttendancePage() {
     () =>
       computeBatchStatuses(
         uniqueBatches,
-        dayRecords,
+        // marks still waiting on this phone count too, so a class taken away from school does not say "Not taken"
+        [...dayRecords, ...offlineQueue.filter((q) => q.date === selectedDate).flatMap((q) => (q.records || []).map((r) => ({ ...r, batch_id: q.batch_id, updated_at: q.queued_at })))],
         viewMode === 'rollcall' && activeBatch ? { key: batchKey(activeBatch), students, map: attendanceMap } : null
       ),
-    [uniqueBatches, dayRecords, viewMode, activeBatch, students, attendanceMap]
+    [uniqueBatches, dayRecords, viewMode, activeBatch, students, attendanceMap, offlineQueue, selectedDate]
   );
   const dailyMetrics = useMemo(() => {
     let present = 0;
@@ -1514,7 +1550,17 @@ export default function TeacherAttendancePage() {
             </div>
           )}
 
-          {needsConnect && (
+          {needsConnect && batches.length > 0 && (
+            <div className="tm-banner warn">
+              <WifiOff size={20} />
+              <span>Away from the school PC. You can take attendance; it is sent by itself on the school Wi-Fi.</span>
+              <button type="button" className="tm-btn soft sm" onClick={handleTriggerAutoDiscovery} disabled={isAutoDiscovering}>
+                {isAutoDiscovering ? 'Looking…' : 'Find PC'}
+              </button>
+            </div>
+          )}
+
+          {needsConnect && batches.length === 0 && (
             <section className="tm-panel">
               <div className="tm-panel-ico">{connectionStatus.state === 'wifi_disconnected' ? <WifiOff size={26} /> : <School size={26} />}</div>
               <h3>{connectionStatus.state === 'wifi_disconnected' ? 'Join the school Wi-Fi' : 'Connect to your School PC'}</h3>
@@ -1955,6 +2001,7 @@ export default function TeacherAttendancePage() {
             </button>
           </div>
           <div className="tm-ver">SMS Teacher · v{APP_VERSION} · {isPaired ? 'Paired with School PC' : 'Not paired yet'}</div>
+          <div className="tm-ver">{copyTime ? `Students saved on this phone: ${new Date(copyTime).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : 'Students are saved on this phone the first time it connects at school.'}</div>
         </Sheet>
       )}
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CalendarCheck, NotebookPen, CreditCard, UserPlus, Award, Send, IdCard, Check } from 'lucide-react';
+import { CalendarCheck, NotebookPen, CreditCard, UserPlus, Award, Send, IdCard, Check, BarChart3 } from 'lucide-react';
 import Button from '../common/Button';
 import HomeworkModal from './HomeworkModal';
 import { supabase } from '../../lib/supabase';
@@ -14,6 +14,7 @@ const ACTIONS = [
   ['manage_exams', 'exams', Award, 'Enter marks', 'Exams and results', '#b45309'],
   ['send_notifications', 'notifications', Send, 'Send message', 'Notice to parents', '#be185d'],
   ['view_students', 'certificates', IdCard, 'Print certificate', 'ID card, bonafide, leaving', '#0f766e'],
+  ['view_reports', 'reports', BarChart3, 'See reports', 'Attendance and fees', '#0369a1'],
 ];
 
 /** The top of the Home screen: big buttons for the daily work, and what is left to set up. */
@@ -64,8 +65,10 @@ export default function HomeActions({ onNavigate }) {
         {ACTIONS.filter(([permission]) => can(permission)).map(([, page, Icon, title, help, color]) => (
           <button key={page} type="button" style={{ '--tile': color }} onClick={() => (page === 'homework' ? setHomework(true) : onNavigate(page))}>
             <span className="home-icon"><Icon size={24} aria-hidden="true" /></span>
-            <strong>{title}</strong>
-            <span>{help}</span>
+            <span className="home-text">
+              <strong>{title}</strong>
+              <small>{help}</small>
+            </span>
           </button>
         ))}
       </div>

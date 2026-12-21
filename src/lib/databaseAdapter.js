@@ -12,7 +12,7 @@
 import { saveFileWithPicker } from './fileSaveHelper.js';
 
 const DB_NAME = 'sms_offline_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2; // never lower this: browsers refuse to open a newer database with an older number
 const STORAGE_MODE_KEY = 'sms_storage_mode';
 
 const ALL_TABLES = [

@@ -389,6 +389,37 @@ export async function checkHubConnection(hubUrl = null, tryAutoDiscover = false,
   };
 }
 
+/** The classes and students kept on this phone: shown at once, with or without the school Wi-Fi. */
+function readList(key) {
+  try {
+    const list = JSON.parse(localStorage.getItem(key) || '[]');
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+export const getCachedBatches = () => readList(CACHED_BATCHES_KEY);
+export const getCachedStudents = (batchId) => readList(`${CACHED_STUDENTS_PREFIX}${batchId}`);
+
+const SAVED_AT_KEY = 'sms_offline_copy_at';
+export const getOfflineCopyTime = () => Number(localStorage.getItem(SAVED_AT_KEY)) || 0;
+
+/** Saves every class's students on the phone, so any class can be marked away from school. */
+let downloading = null;
+export function downloadRosters(batches, hubUrl) {
+  if (!downloading) {
+    downloading = (async () => {
+      for (const b of batches) {
+        const { failed } = await fetchStudentsFromHubDetailed(b.id || b.code, hubUrl);
+        if (failed) return false; // the PC went away: try again later
+      }
+      localStorage.setItem(SAVED_AT_KEY, String(Date.now()));
+      return true;
+    })().finally(() => { downloading = null; });
+  }
+  return downloading;
+}
+
 /**
  * Fetches cohort batches — queries Local Wi-Fi Hub direct from School PC.
  * Never silently returns mock/canonical dummy data if disconnected (Req 8).

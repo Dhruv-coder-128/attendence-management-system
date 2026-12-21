@@ -185,4 +185,7 @@ Send on Telegram|Telegram પર મોકલો|Telegram पर भेजें
 Choose a class|વર્ગ પસંદ કરો|कक्षा चुनें
 Homework|હોમવર્ક|होमवर्क
 Subject (optional)|વિષય (મરજિયાત)|विषय (वैकल्पिक)
+Report card|રિપોર્ટ કાર્ડ|रिपोर्ट कार्ड
+See reports|રિપોર્ટ જુઓ|रिपोर्ट देखें
+Attendance and fees|હાજરી અને ફી|उपस्थिति और फीस
 `;

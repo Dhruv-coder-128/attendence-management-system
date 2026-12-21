@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import FeeSettingsCard from '../components/fees/FeeSettingsCard';
 import CertificateFormatSettings from '../components/certificates/CertificateFormatSettings';
+import ReportCardSettings from '../components/exams/ReportCardSettings';
 import Button from '../components/common/Button';
 import Input from '../components/common/Input';
 import UsersManagement from '../components/settings/UsersManagement';
@@ -81,6 +82,7 @@ const SETTINGS_TABS = [
   { id: 'messages', label: 'Parent messages' },
   { id: 'fees', label: 'Fees and UPI' },
   { id: 'certificates', label: 'Certificates' },
+  { id: 'reportcard', label: 'Report card' },
   { id: 'backup', label: 'Backup and updates' },
   { id: 'team', label: 'Team and access' },
   { id: 'licence', label: 'Licence' },
@@ -592,7 +594,7 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
             {connectionState.loading ? 'Checking...' : 'Test connection'}
           </Button>
           )}
-          {(isDirty || (tab !== 'fees' && tab !== 'certificates')) && (<>
+          {(isDirty || !['fees', 'certificates', 'reportcard'].includes(tab)) && (<>
           {isDirty && <span className="settings-unsaved">Not saved yet</span>}
           <Button
             variant="primary"
@@ -1038,6 +1040,7 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
           {tab === 'attendance' && <HolidaysCard />}
           {tab === 'fees' && <FeeSettingsCard />}
           {tab === 'certificates' && <CertificateFormatSettings />}
+          {tab === 'reportcard' && <ReportCardSettings />}
         </div>
 
         {/* Database Storage Engine, Diagnostics, Gateway & Birthday Wishes */}

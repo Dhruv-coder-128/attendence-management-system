@@ -8,6 +8,8 @@ import {
 } from 'lucide-react';
 import Button from '../common/Button';
 import { useAcademySettings } from '../../lib/academySettings';
+import { getReportCardSettings } from '../../lib/reportCard';
+import { computeGrade } from '../../lib/examService';
 
 /**
  * Printable Academic Report Card Modal
@@ -42,21 +44,8 @@ export default function ReportCardModal({
     : null;
 
   const isPassed = !isAbsent && marksObtained !== null && Number(marksObtained) >= passingMarks;
-  const grade = isAbsent
-    ? 'AB'
-    : percentage !== null
-    ? percentage >= 90
-      ? 'A+'
-      : percentage >= 80
-      ? 'A'
-      : percentage >= 70
-      ? 'B'
-      : percentage >= 60
-      ? 'C'
-      : percentage >= 40
-      ? 'D'
-      : 'F'
-    : '—';
+  const format = getReportCardSettings();
+  const grade = isAbsent ? 'AB' : percentage !== null ? computeGrade(percentage).grade : '—';
 
   return (
     <>
@@ -142,7 +131,7 @@ export default function ReportCardModal({
               fontFamily: 'var(--font-sans, system-ui, sans-serif)',
             }}
           >
-            <DocumentHeader branding={branding} title="Student Progress Report Card" meta={[['Academic Year', exam?.academic_year || branding.academic_year], ['Date', todayStr]]} />
+            <DocumentHeader branding={branding} title={format.title} meta={[['Academic Year', exam?.academic_year || branding.academic_year], ['Date', todayStr]]} />
 
             {/* Student & Cohort Metadata Grid */}
             <div
@@ -350,7 +339,8 @@ export default function ReportCardModal({
               </div>
             )}
 
-            <DocumentFooter signatures={['Class Teacher', 'Principal']} />
+            {format.note && <p style={{ fontSize: '12px', textAlign: 'center' }}>{format.note}</p>}
+            <DocumentFooter signatures={format.signatures.split(',').map((x) => x.trim()).filter(Boolean)} />
           </div>
         </div>
       </div>
