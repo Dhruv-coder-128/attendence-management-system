@@ -30,6 +30,8 @@ export default function TopNav({
         return 'Notifications';
       case 'settings':
         return 'Settings';
+      case 'certificates':
+        return 'Certificates';
       case 'reports':
         return 'Reports';
       case 'import':

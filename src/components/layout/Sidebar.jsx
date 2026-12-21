@@ -13,6 +13,7 @@ import {
   Shield,
   FileSpreadsheet,
   BarChart3,
+  IdCard,
 } from 'lucide-react';
 import { hasPermission } from '../../lib/authService';
 import { useAcademySettings } from '../../lib/academySettings';
@@ -108,6 +109,12 @@ export default function Sidebar({
       icon: Bell,
       badge: counts.notifications > 0 ? String(counts.notifications) : null,
       permission: 'send_notifications',
+    },
+    {
+      id: 'certificates',
+      label: 'Certificates',
+      icon: IdCard,
+      permission: 'view_students',
     },
     {
       id: 'reports',

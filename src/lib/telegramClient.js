@@ -1305,8 +1305,12 @@ export async function sendVerifiedFeeReminder(studentOrParams, feeRecordArg, tar
       };
     }
 
-    const pendingAmt = Number(feeRecord?.pending_amount ?? ((studentData.tuition_fee || 36000) - (studentData.fee_paid || 0)));
-    const totalAmt = Number(feeRecord?.total_amount ?? studentData.tuition_fee ?? 36000);
+    // Never invent a fee: a parent is only told an amount the school really entered.
+    const totalAmt = Number(feeRecord?.total_amount ?? studentData.tuition_fee ?? 0) || 0;
+    const pendingAmt = Number(feeRecord?.pending_amount ?? (totalAmt - (Number(studentData.fee_paid) || 0)));
+    if (!(pendingAmt > 0)) {
+      return { success: false, ok: false, error: `No fee is pending for ${studentData.full_name}. Set the total fee first if it is missing.` };
+    }
     const dueDate = feeRecord?.next_due_date || studentData.fee_due_date || 'Promptly';
 
     const msg = renderNotificationMessage('fee_reminder', {
@@ -1315,7 +1319,9 @@ export async function sendVerifiedFeeReminder(studentOrParams, feeRecordArg, tar
       pending_amount: pendingAmt.toLocaleString('en-IN'),
       total_amount: totalAmt.toLocaleString('en-IN'),
       due_date: dueDate,
-      school_name: schoolSettings.botName || 'School Management System',
+      school_name: (() => {
+        try { const n = JSON.parse(localStorage.getItem('erp_academy_branding') || '{}').academy_name || ''; return (/^SMS\s*—/.test(n) ? '' : n) || schoolSettings.botName || ''; } catch { return schoolSettings.botName || ''; }
+      })(),
     });
 
     let sent = 0;

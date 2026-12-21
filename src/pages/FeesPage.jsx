@@ -27,6 +27,9 @@ import {
   computeFeeStatus,
 } from '../lib/feeService';
 import { sendVerifiedFeeReminder } from '../lib/telegramClient';
+import BulkReminderModal from '../components/fees/BulkReminderModal';
+import { feeDueList } from '../lib/officeTools';
+import { useCan } from '../lib/permissions';
 
 /**
  * Tuition Fees & Accounts Management
@@ -58,6 +61,9 @@ export default function FeesPage({ onRefreshCounts }) {
 
   // Sending Telegram Reminder State
   const [sendingReminderId, setSendingReminderId] = useState(null);
+
+  const [bulkRows, setBulkRows] = useState(null);
+  const can = useCan();
 
   // Dossier Modal State
   const [dossierStudent, setDossierStudent] = useState(null);
@@ -102,7 +108,8 @@ export default function FeesPage({ onRefreshCounts }) {
           enrollment_date,
           batch_id,
           courses:course_id ( id, name, code, level ),
-          batches:batch_id ( id, name, code )
+          batches:batch_id ( id, name, code ),
+          parent_students ( relationship, parents:parent_id ( full_name, phone ) )
         `)
         .order('full_name');
 
@@ -360,6 +367,16 @@ export default function FeesPage({ onRefreshCounts }) {
           >
             {loading ? 'Refreshing...' : 'Refresh'}
           </Button>
+          {can('send_notifications') && (
+            <Button
+              variant="primary"
+              icon={Send}
+              disabled={loading || feeDueList(filteredStudents).length === 0}
+              onClick={() => setBulkRows(feeDueList(filteredStudents))}
+            >
+              Remind all pending ({feeDueList(filteredStudents).length})
+            </Button>
+          )}
         </div>
       </div>
 
@@ -907,6 +924,7 @@ export default function FeesPage({ onRefreshCounts }) {
         student={receiptStudent}
         paymentRecord={receiptPaymentRecord}
       />
+      {bulkRows && <BulkReminderModal rows={bulkRows} onClose={() => setBulkRows(null)} />}
     </div>
   );
 }

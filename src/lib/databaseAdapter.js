@@ -643,7 +643,7 @@ async function resolveRelations(tableName, records, selectString) {
                 (p.student_id && p.student_id === student.id) ||
                 (p.admission_no && String(p.admission_no).trim().toLowerCase() === String(student.admission_no).trim().toLowerCase()) ||
                 (student.guardian_phone && p.phone && p.phone.replace(/\D/g, '').slice(-7) === student.guardian_phone.replace(/\D/g, '').slice(-7))
-            ) || (allParents.length === allStudents.length ? allParents[index] : null);
+            ); // never guess by list position: that hands one family another family's messages
 
           if (matchedParent) {
             primaryParent = matchedParent;
@@ -764,8 +764,7 @@ async function resolveRelations(tableName, records, selectString) {
             studentMap.get(rec.student_id) ||
             (rec.admission_no
               ? studentByAdmission.get(String(rec.admission_no).trim().toLowerCase())
-              : null) ||
-            (allStudents.length === records.length ? allStudents[index] : null);
+              : null);
 
           if (matchedStudent) {
             parentStudents = [
@@ -853,7 +852,7 @@ async function resolveRelations(tableName, records, selectString) {
               (p) =>
                 p.student_id === rec.id ||
                 (p.admission_no && p.admission_no === rec.admission_no)
-            ) || (allParents.length === records.length ? allParents[index] : null);
+            ); // never guess by list position
 
           if (matchedParent) {
             parentStudents = [

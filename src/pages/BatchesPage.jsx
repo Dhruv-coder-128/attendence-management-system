@@ -14,6 +14,7 @@ import {
   CheckCircle2,
   Sparkles,
   Upload,
+  ArrowUpCircle,
 } from 'lucide-react';
 import DataTable from '../components/common/DataTable';
 import Badge from '../components/common/Badge';
@@ -22,6 +23,7 @@ import Modal from '../components/common/Modal';
 import Input from '../components/common/Input';
 import Select from '../components/common/Select';
 import BulkImportModal from '../components/importer/BulkImportModal';
+import PromoteClassModal from '../components/students/PromoteClassModal';
 import Pagination from '../components/common/Pagination';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { autoDistributeMisassignedStudents, repairBatchCourseLinkages } from '../lib/batchRepairService';
@@ -46,6 +48,7 @@ export default function BatchesPage({ onRefreshCounts }) {
   // Modals
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+  const [isPromoteOpen, setIsPromoteOpen] = useState(false);
   const [batchToEdit, setBatchToEdit] = useState(null);
   const [batchToDelete, setBatchToDelete] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -347,6 +350,16 @@ export default function BatchesPage({ onRefreshCounts }) {
             onClick={() => setIsImportModalOpen(true)}
           >
             Bulk Import
+          </Button>
+
+          <Button
+            variant="outline"
+            size="md"
+            icon={ArrowUpCircle}
+            onClick={() => setIsPromoteOpen(true)}
+            disabled={loading || batches.length < 2}
+          >
+            New year: move class
           </Button>
 
           <Button
@@ -785,6 +798,19 @@ export default function BatchesPage({ onRefreshCounts }) {
           </div>
         )}
       </Modal>
+
+      {isPromoteOpen && (
+        <PromoteClassModal
+          batches={batches}
+          onClose={() => setIsPromoteOpen(false)}
+          onDone={(message) => {
+            setIsPromoteOpen(false);
+            fetchData();
+            if (onRefreshCounts) onRefreshCounts();
+            showToast(message);
+          }}
+        />
+      )}
 
       {/* Bulk Import Modal */}
       <BulkImportModal

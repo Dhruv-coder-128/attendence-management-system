@@ -20,6 +20,7 @@ export const PAGE_PERMISSION = {
   exams: 'manage_exams',
   notifications: 'send_notifications',
   reports: 'view_reports',
+  certificates: 'view_students',
   import: 'import_data',
   settings: 'manage_settings',
 };

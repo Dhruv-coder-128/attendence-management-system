@@ -12,6 +12,7 @@ const FeesPage = lazy(() => import('./pages/FeesPage'));
 const ExamsPage = lazy(() => import('./pages/ExamsPage'));
 const NotificationsPage = lazy(() => import('./pages/NotificationsPage'));
 const ReportsPage = lazy(() => import('./pages/ReportsPage'));
+const CertificatesPage = lazy(() => import('./pages/CertificatesPage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 const BulkImportPage = lazy(() => import('./pages/BulkImportPage'));
 const ParentPortalPage = lazy(() => import('./pages/ParentPortalPage'));
@@ -560,6 +561,8 @@ export default function App() {
               onRefreshCounts={refreshCounts}
             />
           )}
+
+          {activePage === 'certificates' && <CertificatesPage />}
 
           {activePage === 'reports' && (
             <ReportsPage />
