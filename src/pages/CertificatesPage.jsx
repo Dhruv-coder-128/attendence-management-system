@@ -1,21 +1,19 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Printer } from 'lucide-react';
 import Button from '../components/common/Button';
-import { DocumentHeader, DocumentFooter } from '../components/print/DocumentHeader';
+import CertificateSheet from '../components/certificates/CertificateSheet';
+import { getCertificateSettings } from '../lib/certificates';
 import { supabase } from '../lib/supabase';
 import { useAcademySettings } from '../lib/academySettings';
 import { printDocument } from '../lib/printDocument';
 import { indianDate, parentOf } from '../lib/officeTools';
 import { todayLocal } from '../lib/dateUtils';
 
-const TABS = [
-  ['id', 'ID cards'],
-  ['bonafide', 'Bonafide certificate'],
-  ['leaving', 'Leaving certificate'],
-];
 const CARDS_PER_PAGE = 8;
 
-export default function CertificatesPage() {
+export default function CertificatesPage({ onNavigate }) {
+  const [format] = useState(() => getCertificateSettings());
+  const tabs = [['id', 'ID cards'], ...format.types.map((t) => [t.id, t.name])];
   const branding = useAcademySettings();
   const [students, setStudents] = useState([]);
   const [batches, setBatches] = useState([]);
@@ -57,13 +55,30 @@ export default function CertificatesPage() {
   const pages = [];
   for (let i = 0; i < cards.length; i += CARDS_PER_PAGE) pages.push(cards.slice(i, i + CARDS_PER_PAGE));
 
-  const ready = school && (tab === 'id' ? cards.length > 0 : Boolean(student));
+  const type = format.types.find((t) => t.id === tab);
+  const uses = (key) => Boolean(type?.body.includes(`{${key}}`));
+  const ready = school && (tab === 'id' ? cards.length > 0 : Boolean(student && type));
   const fileName = tab === 'id'
     ? `ID cards ${student ? student.full_name : className(batchId)}`
-    : `${tab === 'bonafide' ? 'Bonafide' : 'Leaving certificate'} ${student?.full_name || ''}`;
+    : `${type?.name || 'Certificate'} ${student?.full_name || ''}`;
 
-  const child = student?.gender?.toLowerCase() === 'female' ? 'daughter' : student?.gender?.toLowerCase() === 'male' ? 'son' : 'ward';
-  const parent = student ? parentOf(student).name : '';
+  const gender = student?.gender?.toLowerCase();
+  const vars = student ? {
+    name: student.full_name,
+    parent: parentOf(student).name,
+    son_daughter: gender === 'female' ? 'daughter' : gender === 'male' ? 'son' : 'ward',
+    class: className(student.batch_id),
+    roll_no: student.roll_no,
+    admission_no: student.admission_no,
+    dob: indianDate(student.dob),
+    admission_date: indianDate(student.enrollment_date),
+    year: branding.academic_year,
+    school,
+    date: indianDate(todayLocal()),
+    leaving_date: indianDate(leaving.date),
+    reason: leaving.reason,
+    conduct: leaving.conduct,
+  } : {};
 
   return (
     <div>
@@ -78,10 +93,16 @@ export default function CertificatesPage() {
       </div>
 
       <div className="page-tabs">
-        {TABS.map(([id, label]) => (
+        {tabs.map(([id, label]) => (
           <button key={id} type="button" className={tab === id ? 'active' : ''} onClick={() => setTab(id)}>{label}</button>
         ))}
       </div>
+
+      {onNavigate && (
+        <p style={{ margin: '0 0 12px', fontSize: 13 }}>
+          To change the wording or design: <button type="button" className="btn btn-outline btn-sm" onClick={() => { sessionStorage.setItem('sms_settings_tab', 'certificates'); onNavigate('settings'); }}>Settings → Certificates</button>
+        </p>
+      )}
 
       {error && <div className="erp-card" style={{ padding: 12, color: 'var(--status-absent)' }}>{error}</div>}
       {!school && <div className="erp-card" style={{ padding: 16, marginBottom: 16 }}>First write your school name in <strong>Settings → School details</strong>.</div>}
@@ -104,17 +125,23 @@ export default function CertificatesPage() {
             <input className="form-input" value={serial} maxLength={20} onChange={(e) => setSerial(e.target.value)} />
           </label>
         )}
-        {tab === 'leaving' && (
+        {tab !== 'id' && (
           <>
-            <label>Date of leaving
-              <input type="date" className="form-input" value={leaving.date} onChange={(e) => setLeaving({ ...leaving, date: e.target.value })} />
-            </label>
-            <label>Reason
-              <input className="form-input" value={leaving.reason} maxLength={80} onChange={(e) => setLeaving({ ...leaving, reason: e.target.value })} />
-            </label>
-            <label>Conduct
-              <input className="form-input" value={leaving.conduct} maxLength={40} onChange={(e) => setLeaving({ ...leaving, conduct: e.target.value })} />
-            </label>
+            {uses('leaving_date') && (
+              <label>Date of leaving
+                <input type="date" className="form-input" value={leaving.date} onChange={(e) => setLeaving({ ...leaving, date: e.target.value })} />
+              </label>
+            )}
+            {uses('reason') && (
+              <label>Reason
+                <input className="form-input" value={leaving.reason} maxLength={80} onChange={(e) => setLeaving({ ...leaving, reason: e.target.value })} />
+              </label>
+            )}
+            {uses('conduct') && (
+              <label>Conduct
+                <input className="form-input" value={leaving.conduct} maxLength={40} onChange={(e) => setLeaving({ ...leaving, conduct: e.target.value })} />
+              </label>
+            )}
           </>
         )}
       </div>
@@ -130,7 +157,7 @@ export default function CertificatesPage() {
               <div className="id-page" key={i}>
                 {page.map((s) => (
                   <div className="id-card" key={s.id}>
-                    <div className="id-card-school">{school}</div>
+                    <div className="id-card-school" style={{ background: format.cardColor }}>{school}</div>
                     <div className="id-card-body">
                       <div className="id-card-photo">Photo</div>
                       <div className="id-card-info">
@@ -148,44 +175,7 @@ export default function CertificatesPage() {
               </div>
             ))}
 
-            {tab !== 'id' && student && (
-              <div className="certificate">
-                <DocumentHeader
-                  branding={branding}
-                  title={tab === 'bonafide' ? 'Bonafide Certificate' : 'Leaving Certificate'}
-                  meta={[['Certificate no', serial], ['Date', indianDate(todayLocal())]]}
-                />
-                {tab === 'bonafide' ? (
-                  <p>
-                    This is to certify that <strong>{student.full_name}</strong>
-                    {parent && <>, {child} of <strong>{parent}</strong>,</>} is a bona fide student of <strong>{school}</strong>
-                    {className(student.batch_id) && <>, studying in <strong>{className(student.batch_id)}</strong></>}
-                    {branding.academic_year && <> in the academic year <strong>{branding.academic_year}</strong></>}.
-                    {student.admission_no && <> Admission number: <strong>{student.admission_no}</strong>.</>}
-                    {student.dob && <> Date of birth as per our records: <strong>{indianDate(student.dob)}</strong>.</>}
-                  </p>
-                ) : (
-                  <table className="doc-table cert-table">
-                    <tbody>
-                      {[
-                        ['Name of student', student.full_name],
-                        ['Father / parent name', parent],
-                        ['Admission number', student.admission_no],
-                        ['Date of birth', indianDate(student.dob)],
-                        ['Date of admission', indianDate(student.enrollment_date)],
-                        ['Class at leaving', className(student.batch_id)],
-                        ['Date of leaving', indianDate(leaving.date)],
-                        ['Reason for leaving', leaving.reason],
-                        ['Conduct', leaving.conduct],
-                      ].map(([k, v]) => (
-                        <tr key={k}><th>{k}</th><td>{v || '-'}</td></tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-                <DocumentFooter signatures={['Class Teacher', 'Principal / Owner']} />
-              </div>
-            )}
+            {type && student && <CertificateSheet settings={format} type={type} vars={vars} branding={branding} serial={serial} />}
           </div>
         </div>
       )}

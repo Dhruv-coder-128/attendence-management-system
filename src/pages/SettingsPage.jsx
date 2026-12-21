@@ -28,6 +28,8 @@ import {
   Users,
   ShieldCheck,
 } from 'lucide-react';
+import FeeSettingsCard from '../components/fees/FeeSettingsCard';
+import CertificateFormatSettings from '../components/certificates/CertificateFormatSettings';
 import Button from '../components/common/Button';
 import Input from '../components/common/Input';
 import UsersManagement from '../components/settings/UsersManagement';
@@ -77,6 +79,8 @@ const SETTINGS_TABS = [
   { id: 'school', label: 'School details' },
   { id: 'attendance', label: 'Attendance and holidays' },
   { id: 'messages', label: 'Parent messages' },
+  { id: 'fees', label: 'Fees and UPI' },
+  { id: 'certificates', label: 'Certificates' },
   { id: 'backup', label: 'Backup and updates' },
   { id: 'team', label: 'Team and access' },
   { id: 'licence', label: 'Licence' },
@@ -141,7 +145,12 @@ function HolidaysCard() {
 }
 
 export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, onNavigate }) {
-  const [tab, setTab] = useState('school');
+  // Another screen can ask for one tab (Certificates page does)
+  const [tab, setTab] = useState(() => {
+    const wanted = sessionStorage.getItem('sms_settings_tab');
+    sessionStorage.removeItem('sms_settings_tab');
+    return wanted || 'school';
+  });
   const canManageTeam = hasPermission(currentUserProfile, 'manage_users');
   const storedLicense = getStoredLicense();
 
@@ -583,6 +592,7 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
             {connectionState.loading ? 'Checking...' : 'Test connection'}
           </Button>
           )}
+          {(isDirty || (tab !== 'fees' && tab !== 'certificates')) && (<>
           {isDirty && <span className="settings-unsaved">Not saved yet</span>}
           <Button
             variant="primary"
@@ -593,6 +603,7 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
           >
             {isSaving ? 'Saving...' : 'Save Changes'}
           </Button>
+          </>)}
         </div>
       </div>
 
@@ -1025,6 +1036,8 @@ export default function SettingsPage({ currentUserProfile, onOpenLicenseModal, o
           </div>
           )}
           {tab === 'attendance' && <HolidaysCard />}
+          {tab === 'fees' && <FeeSettingsCard />}
+          {tab === 'certificates' && <CertificateFormatSettings />}
         </div>
 
         {/* Database Storage Engine, Diagnostics, Gateway & Birthday Wishes */}

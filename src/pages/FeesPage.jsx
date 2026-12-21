@@ -28,6 +28,9 @@ import {
 } from '../lib/feeService';
 import { sendVerifiedFeeReminder } from '../lib/telegramClient';
 import BulkReminderModal from '../components/fees/BulkReminderModal';
+import DayCollectionModal from '../components/fees/DayCollectionModal';
+import { getFeeSettings, lateFine } from '../lib/feeRules';
+import { todayLocal } from '../lib/dateUtils';
 import { feeDueList } from '../lib/officeTools';
 import { useCan } from '../lib/permissions';
 
@@ -63,6 +66,7 @@ export default function FeesPage({ onRefreshCounts }) {
   const [sendingReminderId, setSendingReminderId] = useState(null);
 
   const [bulkRows, setBulkRows] = useState(null);
+  const [showCollection, setShowCollection] = useState(false);
   const can = useCan();
 
   // Dossier Modal State
@@ -105,6 +109,8 @@ export default function FeesPage({ onRefreshCounts }) {
           fee_paid,
           fee_status,
           fee_due_date,
+          fee_discount,
+          discount_reason,
           enrollment_date,
           batch_id,
           courses:course_id ( id, name, code, level ),
@@ -227,6 +233,10 @@ export default function FeesPage({ onRefreshCounts }) {
     return filteredStudents.slice(start, start + pageSize);
   }, [filteredStudents, currentPage, pageSize]);
 
+  useEffect(() => {
+    setPaymentData({ amount: '', paymentMethod: 'Cash', referenceNo: '', notes: '' });
+  }, [selectedStudentForPayment?.id]);
+
   // Handle Record Payment Submit
   const handleRecordPayment = async (e) => {
     e.preventDefault();
@@ -238,16 +248,35 @@ export default function FeesPage({ onRefreshCounts }) {
       return;
     }
 
+    const oldDiscount = Number(selectedStudentForPayment.fee_discount) || 0;
+    const discount = paymentData.discount === undefined ? oldDiscount : Number(paymentData.discount) || 0;
+    const discountReason = paymentData.discountReason === undefined ? (selectedStudentForPayment.discount_reason || '') : paymentData.discountReason.trim();
+    const fine = Math.max(0, Math.round(Number(paymentData.fine) || 0));
     const oldTotal = Number(selectedStudentForPayment.student_fees?.[0]?.total_amount ?? selectedStudentForPayment.tuition_fee ?? 0) || 0;
-    const newCourseFee = paymentData.totalFee === undefined ? oldTotal : Number(paymentData.totalFee) || 0;
+    // The form shows the fee before concession; what is stored as the total is the fee after it
+    const fullFee = paymentData.totalFee === undefined ? (oldTotal ? oldTotal + oldDiscount : 0) : Number(paymentData.totalFee) || 0;
+    if (discount < 0 || discount > fullFee) {
+      alert('The concession cannot be more than the fee.');
+      return;
+    }
+    const newCourseFee = fullFee - discount;
     const paidSoFar = Number(selectedStudentForPayment.student_fees?.[0]?.paid_amount ?? selectedStudentForPayment.fee_paid ?? 0) || 0;
     if (newCourseFee <= 0 || newCourseFee < paidSoFar) {
       alert(newCourseFee <= 0 ? 'Enter the total course fee of this student.' : 'The total course fee cannot be less than the amount already paid.');
       return;
     }
 
+    if (amt > newCourseFee - paidSoFar) {
+      alert(`Only ₹${(newCourseFee - paidSoFar).toLocaleString('en-IN')} is pending. Enter that amount or less.`);
+      return;
+    }
+
     setIsSubmittingPayment(true);
     try {
+      if (discount !== oldDiscount || discountReason !== (selectedStudentForPayment.discount_reason || '')) {
+        const { error: dErr } = await supabase.from('students').update({ fee_discount: discount, discount_reason: discountReason }).eq('id', selectedStudentForPayment.id);
+        if (dErr) throw dErr;
+      }
       if (newCourseFee !== oldTotal) await setStudentTotalFee(selectedStudentForPayment.id, newCourseFee);
       const feeRec = newCourseFee !== oldTotal ? null : selectedStudentForPayment.student_fees?.[0];
       const res = await recordFeePayment({
@@ -256,6 +285,7 @@ export default function FeesPage({ onRefreshCounts }) {
         paymentMethod: paymentData.paymentMethod,
         referenceNo: paymentData.referenceNo,
         notes: paymentData.notes,
+        fine,
         existingFeeRecord: feeRec || {
           total_amount: newCourseFee,
           paid_amount: paidSoFar,
@@ -280,6 +310,8 @@ export default function FeesPage({ onRefreshCounts }) {
           ...selectedStudentForPayment,
           fee_paid: newPaid,
           tuition_fee: newTotal,
+          fee_discount: discount,
+          discount_reason: discountReason,
           fee_status: res.status || (newPending === 0 ? 'paid' : 'partial'),
           fee_due_date: res.next_due_date || selectedStudentForPayment.fee_due_date,
           student_fees: [res.feeRecord || res],
@@ -287,6 +319,7 @@ export default function FeesPage({ onRefreshCounts }) {
 
         const paidDetails = {
           amount: amt,
+          fine,
           payment_method: paymentData.paymentMethod,
           reference_no: paymentData.referenceNo,
           notes: paymentData.notes,
@@ -366,6 +399,9 @@ export default function FeesPage({ onRefreshCounts }) {
             disabled={loading}
           >
             {loading ? 'Refreshing...' : 'Refresh'}
+          </Button>
+          <Button variant="outline" onClick={() => setShowCollection(true)}>
+            Daily collection
           </Button>
           {can('send_notifications') && (
             <Button
@@ -689,7 +725,10 @@ export default function FeesPage({ onRefreshCounts }) {
             selectedStudentForPayment?.tuition_fee ??
             0
           );
-          const totalFee = paymentData.totalFee === undefined ? savedTotal : Number(paymentData.totalFee) || 0;
+          const savedDiscount = Number(selectedStudentForPayment?.fee_discount) || 0;
+          const discountNow = paymentData.discount === undefined ? savedDiscount : Number(paymentData.discount) || 0;
+          const fullFee = paymentData.totalFee === undefined ? (savedTotal ? savedTotal + savedDiscount : 0) : Number(paymentData.totalFee) || 0;
+          const totalFee = Math.max(0, fullFee - discountNow);
           const alreadyPaid = Number(
             selectedStudentForPayment?.student_fees?.[0]?.paid_amount ??
             selectedStudentForPayment?.fee_paid ??
@@ -760,11 +799,48 @@ export default function FeesPage({ onRefreshCounts }) {
                 type="number"
                 min="0"
                 placeholder="e.g. 25000"
-                value={paymentData.totalFee === undefined ? (savedTotal || '') : paymentData.totalFee}
+                value={paymentData.totalFee === undefined ? (fullFee || '') : paymentData.totalFee}
                 onChange={(e) => setPaymentData({ ...paymentData, totalFee: e.target.value })}
                 helperText={savedTotal ? 'Change it only to correct the fee of this student' : 'Not set yet: enter it once, then record payments'}
                 required
               />
+
+              <div className="cert-controls" style={{ padding: 0, marginBottom: 0 }}>
+                <Input
+                  label="Concession / discount (₹)"
+                  type="number"
+                  min="0"
+                  value={paymentData.discount === undefined ? (savedDiscount || '') : paymentData.discount}
+                  onChange={(e) => setPaymentData({ ...paymentData, discount: e.target.value })}
+                />
+                <Input
+                  label="Reason for concession"
+                  placeholder="e.g. brother or sister in school"
+                  value={paymentData.discountReason === undefined ? (selectedStudentForPayment.discount_reason || '') : paymentData.discountReason}
+                  onChange={(e) => setPaymentData({ ...paymentData, discountReason: e.target.value })}
+                />
+              </div>
+
+              {(() => {
+                const due = lateFine(getFeeSettings(), pendingBefore, selectedStudentForPayment.fee_due_date, todayLocal());
+                if (!due.amount && !paymentData.fine) return null;
+                return (
+                  <div>
+                    <Input
+                      label="Late fine collected now (₹)"
+                      type="number"
+                      min="0"
+                      value={paymentData.fine || ''}
+                      onChange={(e) => setPaymentData({ ...paymentData, fine: e.target.value })}
+                    />
+                    {due.amount > 0 && (
+                      <button type="button" className="btn btn-outline btn-sm" style={{ marginTop: 6 }} onClick={() => setPaymentData({ ...paymentData, fine: String(due.amount) })}>
+                        {due.days} days late: add fine ₹{due.amount}
+                      </button>
+                    )}
+                  </div>
+                );
+              })()}
 
               <div>
                 <Input
@@ -924,6 +1000,7 @@ export default function FeesPage({ onRefreshCounts }) {
         student={receiptStudent}
         paymentRecord={receiptPaymentRecord}
       />
+      {showCollection && <DayCollectionModal students={students} onClose={() => setShowCollection(false)} />}
       {bulkRows && <BulkReminderModal rows={bulkRows} onClose={() => setBulkRows(null)} />}
     </div>
   );

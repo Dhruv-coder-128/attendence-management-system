@@ -562,7 +562,7 @@ export default function App() {
             />
           )}
 
-          {activePage === 'certificates' && <CertificatesPage />}
+          {activePage === 'certificates' && <CertificatesPage onNavigate={handleNavigate} />}
 
           {activePage === 'reports' && (
             <ReportsPage />

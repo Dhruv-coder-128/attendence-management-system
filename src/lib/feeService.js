@@ -1,3 +1,4 @@
+import { todayLocal } from './dateUtils.js';
 import { supabase, isSupabaseConfigured } from './supabase.js';
 
 /**
@@ -356,6 +357,7 @@ export async function getStudentFeeRecord(student, course) {
  */
 export async function recordFeePayment(param1, ...rest) {
   let studentId, amount, paymentMethod, referenceNo, notes, existingFeeRecord, installmentNumber;
+  let fine = 0;
 
   if (param1 && typeof param1 === 'object' && ('studentId' in param1 || 'amount' in param1)) {
     ({
@@ -366,6 +368,7 @@ export async function recordFeePayment(param1, ...rest) {
       notes = '',
       existingFeeRecord,
       installmentNumber = null,
+      fine = 0,
     } = param1);
   } else {
     studentId = param1;
@@ -475,8 +478,20 @@ export async function recordFeePayment(param1, ...rest) {
 
   const feeRecordId = dbFeeRecord?.id || (existingFeeRecord?.id && !String(existingFeeRecord.id).startsWith('local-') ? existingFeeRecord.id : undefined);
 
+  // Each payment is also kept on its own, so the day's collection can be added up
+  const entry = {
+    id: `pay-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    date: todayLocal(),
+    at: nowIso,
+    amount: newPaidAmount - currentPaid,
+    fine: Math.max(0, Number(fine) || 0),
+    method: paymentMethod,
+    reference: referenceNo || '',
+  };
+
   const payload = {
     ...(feeRecordId ? { id: feeRecordId } : {}),
+    payments: [...(dbFeeRecord?.payments || []), entry],
     student_id: studentId,
     academic_year: existingFeeRecord?.academic_year || dbFeeRecord?.academic_year || '2026-27',
     total_amount: totalAmount,

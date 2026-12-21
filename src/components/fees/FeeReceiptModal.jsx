@@ -1,4 +1,6 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import QRCode from 'qrcode';
+import { getFeeSettings, upiLink } from '../../lib/feeRules';
 import { printDocument } from '../../lib/printDocument';
 import { DocumentHeader, DocumentFooter } from '../print/DocumentHeader';
 import {
@@ -20,8 +22,22 @@ export default function FeeReceiptModal({
   paymentRecord = null,
 }) {
   const branding = useAcademySettings();
+  const [qr, setQr] = useState('');
+  const balance = paymentRecord?.pending_amount !== undefined
+    ? Number(paymentRecord.pending_amount)
+    : Math.max(0, (Number(student?.tuition_fee) || 0) - (Number(student?.fee_paid) || 0));
+  const link = isOpen && student ? upiLink(getFeeSettings(), balance, `Fee ${student.admission_no || student.full_name}`) : '';
+
+  useEffect(() => {
+    let alive = true;
+    if (!link) setQr('');
+    else QRCode.toDataURL(link, { margin: 1, width: 240 }).then((url) => { if (alive) setQr(url); }).catch(() => setQr(''));
+    return () => { alive = false; };
+  }, [link]);
 
   if (!isOpen || !student) return null;
+  const discount = Number(student.fee_discount) || 0;
+  const fine = Number(paymentRecord?.fine) || 0;
 
   const handlePrint = () => printDocument('printable-fee-receipt', { fileName: `Fee Receipt ${student.full_name || ''} ${new Date().toISOString().slice(0, 10)}` });
 
@@ -226,6 +242,18 @@ export default function FeeReceiptModal({
               }}
             >
               <div style={{ width: '280px', fontSize: '13px' }}>
+                {discount > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0' }}>
+                    <span style={{ color: '#64748b' }}>Concession{student.discount_reason ? ` (${student.discount_reason})` : ''}:</span>
+                    <strong style={{ color: '#0f172a' }}>₹{discount.toLocaleString('en-IN')}</strong>
+                  </div>
+                )}
+                {fine > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0' }}>
+                    <span style={{ color: '#64748b' }}>Late fine paid now:</span>
+                    <strong style={{ color: '#0f172a' }}>₹{fine.toLocaleString('en-IN')}</strong>
+                  </div>
+                )}
                 <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0' }}>
                   <span style={{ color: '#64748b' }}>Total Course Fee:</span>
                   <strong style={{ color: '#0f172a' }}>₹{totalFee.toLocaleString('en-IN')}</strong>
@@ -250,6 +278,13 @@ export default function FeeReceiptModal({
                 </div>
               </div>
             </div>
+
+            {qr && (
+              <div style={{ textAlign: 'center', marginBottom: '16px', breakInside: 'avoid' }}>
+                <img src={qr} alt="UPI payment QR code" style={{ width: '120px', height: '120px' }} />
+                <div style={{ fontSize: '12px' }}>Scan with any UPI app to pay ₹{balance.toLocaleString('en-IN')}</div>
+              </div>
+            )}
 
             <DocumentFooter signatures={['Received by', 'Authorized Signatory']} note="Please keep this receipt for your records" />
           </div>
