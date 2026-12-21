@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import AbsenteeModal from '../components/attendance/AbsenteeModal';
 import {
   Calendar,
   CheckCircle,
@@ -82,6 +83,7 @@ To change this, open Monthly Register and click the date.`);
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 20;
   const [studentSearch, setStudentSearch] = useState('');
+  const [showAbsentees, setShowAbsentees] = useState(false);
   // Search looks through every class, so it keeps its own list of all students and their marks for the date
   const searching = studentSearch.trim() !== '';
   const [everyone, setEveryone] = useState({ students: [], map: {}, date: '' });
@@ -919,6 +921,11 @@ To change this, open Monthly Register and click the date.`);
                 Send Notifications
               </Button>
 
+              {can('send_notifications') && (
+                <Button variant="outline" size="sm" onClick={() => setShowAbsentees(true)}>
+                  Message absentees
+                </Button>
+              )}
               <Button
                 variant="outline"
                 size="sm"
@@ -2160,6 +2167,7 @@ To change this, open Monthly Register and click the date.`);
         isOpen={isTeacherConnectModalOpen}
         onClose={() => setIsTeacherConnectModalOpen(false)}
       />
+      {showAbsentees && <AbsenteeModal date={selectedDate} onClose={() => setShowAbsentees(false)} />}
     </div>
   );
 }

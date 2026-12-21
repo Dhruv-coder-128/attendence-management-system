@@ -1121,7 +1121,7 @@ export default function TeacherAttendancePage() {
       res = await submitAttendanceToHub(activeBatch.id || selectedBatchId, selectedDate, marked, hubUrl, about);
     } else {
       queueAttendanceOffline({ batch_id: activeBatch.id || selectedBatchId, ...about, date: selectedDate, records: marked });
-      res = { ok: false, queued: true, error: 'Saved on this phone. It goes to the School PC by itself on the school Wi-Fi.' };
+      res = { ok: false, queued: true, error: '' };
     }
     setIsSubmitting(false);
 

@@ -186,6 +186,7 @@ Choose a class|વર્ગ પસંદ કરો|कक्षा चुने�
 Homework|હોમવર્ક|होमवर्क
 Subject (optional)|વિષય (મરજિયાત)|विषय (वैकल्पिक)
 Report card|રિપોર્ટ કાર્ડ|रिपोर्ट कार्ड
+Message absentees|ગેરહાજરને સંદેશ|अनुपस्थित को संदेश
 See reports|રિપોર્ટ જુઓ|रिपोर्ट देखें
 Attendance and fees|હાજરી અને ફી|उपस्थिति और फीस
 `;
