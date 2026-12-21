@@ -1,3 +1,4 @@
+import HomeActions from '../components/home/HomeActions';
 import { useCan } from '../lib/permissions';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
@@ -240,7 +241,7 @@ export default function DashboardPage({ onNavigate, onAlertParent }) {
       {/* Header */}
       <div className="page-header">
         <div>
-          <h1 className="page-title">Dashboard</h1>
+          <h1 className="page-title">Home</h1>
           <p className="page-description">
             Academic Session: <strong>{todayFormatted}</strong> &bull; Real-time institute overview
           </p>
@@ -267,6 +268,8 @@ export default function DashboardPage({ onNavigate, onAlertParent }) {
           </Button>
         </div>
       </div>
+
+      <HomeActions onNavigate={onNavigate} />
 
       {/* Error alert */}
       {error && (
@@ -529,66 +532,6 @@ export default function DashboardPage({ onNavigate, onAlertParent }) {
         </div>
       )}
 
-      {/* QUICK TASK SHORTCUTS */}
-      <div
-        className="erp-card"
-        style={{
-          padding: '12px 18px',
-          marginBottom: '24px',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: '12px',
-          backgroundColor: '#ffffff',
-        }}
-      >
-        <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--navy-900)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-          Quick Shortcuts
-        </span>
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-          {can('mark_attendance') && (
-          <Button
-            variant="outline"
-            size="sm"
-            icon={CalendarCheck}
-            onClick={() => onNavigate('attendance')}
-          >
-            Mark Attendance
-          </Button>
-          )}
-          {can('view_students') && (
-          <Button
-            variant="outline"
-            size="sm"
-            icon={Users}
-            onClick={() => onNavigate('students')}
-          >
-            Students
-          </Button>
-          )}
-          {can('manage_fees') && (
-          <Button
-            variant="outline"
-            size="sm"
-            icon={CreditCard}
-            onClick={() => onNavigate('fees')}
-          >
-            Record Fee Payment
-          </Button>
-          )}
-          {can('manage_exams') && (
-          <Button
-            variant="outline"
-            size="sm"
-            icon={Award}
-            onClick={() => onNavigate('exams')}
-          >
-            Enter Exam Marks
-          </Button>
-          )}
-        </div>
-      </div>
 
       {/* ZERO STATE / FRESH SCHOOL ONBOARDING HUB */}
       {!loading && stats.totalStudents === 0 && (

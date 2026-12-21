@@ -13,7 +13,7 @@ export default function TopNav({
   const getPageTitle = (page) => {
     switch (page) {
       case 'dashboard':
-        return 'Dashboard';
+        return 'Home';
       case 'students':
         return 'Students';
       case 'batches':
@@ -27,7 +27,7 @@ export default function TopNav({
       case 'exams':
         return 'Exams';
       case 'notifications':
-        return 'Notifications';
+        return 'Messages';
       case 'settings':
         return 'Settings';
       case 'certificates':

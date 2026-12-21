@@ -16,6 +16,7 @@ import {
   IdCard,
 } from 'lucide-react';
 import { hasPermission } from '../../lib/authService';
+import { LANGUAGES, getUiLanguage, setUiLanguage } from '../../lib/i18n';
 import { useAcademySettings } from '../../lib/academySettings';
 
 /**
@@ -66,7 +67,7 @@ export default function Sidebar({
   const allNavItems = [
     {
       id: 'dashboard',
-      label: 'Dashboard',
+      label: 'Home',
       icon: LayoutDashboard,
       permission: null, // Always accessible
     },
@@ -105,7 +106,7 @@ export default function Sidebar({
     },
     {
       id: 'notifications',
-      label: 'Notifications',
+      label: 'Messages',
       icon: Bell,
       badge: counts.notifications > 0 ? String(counts.notifications) : null,
       permission: 'send_notifications',
@@ -134,6 +135,15 @@ export default function Sidebar({
       icon: Settings,
       permission: 'manage_settings',
     },
+  ];
+
+  const [language, setLanguage] = React.useState(getUiLanguage);
+
+  // Menu in three small groups instead of one long list
+  const groups = [
+    ['Every day', ['dashboard', 'attendance', 'fees', 'notifications']],
+    ['Student work', ['students', 'batches', 'exams', 'certificates']],
+    ['Office', ['reports', 'import', 'settings']],
   ];
 
   const handleNavClick = (id) => {
@@ -178,8 +188,14 @@ export default function Sidebar({
 
         {/* Navigation Section */}
         <nav className="sidebar-nav">
-          <div className="nav-section-title">Navigation</div>
-          {allNavItems.filter((item) => hasPermission(currentUserProfile, item.permission)).map((item) => {
+          {groups.map(([group, ids]) => {
+            const items = ids.map((id) => allNavItems.find((item) => item.id === id))
+              .filter((item) => item && hasPermission(currentUserProfile, item.permission));
+            if (!items.length) return null;
+            return (
+              <React.Fragment key={group}>
+                <div className="nav-section-title">{group}</div>
+                {items.map((item) => {
             const Icon = item.icon;
             const isActive = activePage === item.id;
             return (
@@ -194,11 +210,23 @@ export default function Sidebar({
                 {item.badge && <span className="nav-badge">{item.badge}</span>}
               </button>
             );
+                })}
+              </React.Fragment>
+            );
           })}
         </nav>
 
         {/* Sidebar Footer with Logged In User Profile */}
         <div className="sidebar-footer">
+          <select
+            className="language-pick"
+            data-no-i18n
+            aria-label="Screen language"
+            value={language}
+            onChange={(e) => { setLanguage(e.target.value); setUiLanguage(e.target.value); }}
+          >
+            {LANGUAGES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+          </select>
           <div className="user-snippet">
             <div className="user-avatar" title={user?.email || 'Profile'}>
               {userInitials}

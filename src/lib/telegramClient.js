@@ -602,12 +602,19 @@ export async function sendBatchBroadcastNotification({
         .eq('status', 'Absent');
 
       const absentStudentIds = new Set((absAtt || []).map((a) => a.student_id));
+      const { data: links } = await supabase.from('parent_students').select('parent_id, student_id');
+      const absentParentIds = new Set((links || []).filter((l) => absentStudentIds.has(l.student_id)).map((l) => l.parent_id));
+      // Never fall back to everyone: an absence message must not reach a present child's family
       targetParents = verifiedParents.filter(
-        (p) => p.student_id && absentStudentIds.has(p.student_id)
+        (p) => absentParentIds.has(p.id) || (p.student_id && absentStudentIds.has(p.student_id))
       );
       if (targetParents.length === 0) {
-        // Fallback to all verified parents if no absentees marked today
-        targetParents = verifiedParents;
+        return {
+          success: false,
+          error: 'Nothing was sent: no parent of a student marked absent today is connected on Telegram.',
+          totalRecipients: 0,
+          deliveredCount: 0,
+        };
       }
     } else {
       targetParents = verifiedParents;
